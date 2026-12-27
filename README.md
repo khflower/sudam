@@ -26,4 +26,4 @@ python3 -m http.server 8080 --directory pages
 
 브라우저에서 http://localhost:8080/ 을 엽니다. GitHub Pages에서는 pages 폴더의 내용물을 게시합니다. 사이트의 소스 다운로드 주소를 다른 곳으로 바꾸려면 source/game.js에서 링크를 변경하세요.
 
-source/engine.rs, graph.rs, neural.rs와 가중치 파일이 수담의 WebAssembly 모듈 두 개를 만듭니다. vendor/Rapfi와 vendor/Networks를 사용해 Rapfi의 JS, WASM, 데이터 파일을 생성합니다. source/worker.js에서 렌주 규칙과 한 수 제한 시간 3초를 지정합니다. source/ladder.js에서 기존 단계의 설정을 복원합니다. source/starts.json에는 웹용으로 선별한 시작 국면 188개가 있습니다.
+source/engine.rs, graph.rs, neural.rs와 가중치 파일이 수담의 WebAssembly 모듈 두 개를 만듭니다. vendor/Rapfi와 vendor/Networks를 사용해 Rapfi의 JS, WASM, 데이터 파일을 생성합니다. source/worker.js에서 렌주 규칙과 한 수 제한 시간 3초를 지정합니다. source/ladder.js에서 기존 단계의 설정을 복원합니다. source/starts.json에는 사용자가 제공한 오프닝북의 유불리 번호 4(동등) 수순 236개가 있습니다. 5수까지의 좌표만 포함합니다.
