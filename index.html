@@ -53,7 +53,7 @@ dialog{max-height:86svh;overflow:auto}dialog pre{white-space:pre-wrap;overflow-w
 #tarInfo{font-size:14px;line-height:1.55;font-weight:650;color:#113f33;margin:4px 0 0;word-break:keep-all}
 #tarActions:not(:empty){display:flex;gap:6px;margin-top:10px}
 #tarActions button{flex:1;min-width:0;padding:0 4px;height:41px;background:#fffefa;color:#104a3a;border-color:#b7cec3;font-size:14px}
-#tarActions #taKeep,#tarActions #taSend{background:#13735d;color:#fff;border-color:transparent}
+#tarActions #taSwap,#tarActions #taSend{background:#13735d;color:#fff;border-color:transparent}
 #tarActions #taTen{background:#ffeed5;color:#92450f;border-color:#f7d1a4}
 #tarPanel + .tools{margin:10px 0 12px}
 .negotiating #tarPanel + .tools{padding:0;border:0;margin:10px 0 0}
@@ -1119,13 +1119,17 @@ function taraguchiPolicy(rows, random=Math.random){
  const images=transforms.map(r=>Array.from({length:225},(_,i)=>sym(i,r)));
  const inverse=images.map(a=>{const b=[];a.forEach((x,i)=>b[x]=i);return b});
  const tuple=m=>m.join(',');
- // Color sets, including the proposed fifth stone, determine symmetry.
- function key(m){
+ // Book lookup keeps the center fixed. For offers the distance to
+ // the board edge is immaterial. Normalize all five stones together
+ // after each rotation/reflection, preserving colors but not move order.
+ function key(m,fixed=false){
    let best=Infinity;
    for(const a of images){
      const b=m.filter((x,i)=>!(i%2)).map(x=>a[x]).sort((x,y)=>x-y);
      const w=m.filter((x,i)=>i%2).map(x=>a[x]).sort((x,y)=>x-y);
-     best=Math.min(best,[...b,...w].reduce((v,x)=>v*225+x,0))
+     const all=b.concat(w);
+     const offset=fixed?0:Math.min(...all.map(x=>x%15))+15*Math.min(...all.map(x=>Math.floor(x/15)));
+     best=Math.min(best,all.reduce((v,x)=>v*225+x-offset,0))
    }
    return best
  }
@@ -1139,8 +1143,9 @@ function taraguchiPolicy(rows, random=Math.random){
    }
    const alts=new Map();
    for(const [x,g] of rs){
+     const bookKey=key(prefix.concat(x),true);
+     if(!by5.has(bookKey))by5.set(bookKey,g);
      const k=key(prefix.concat(x));
-     if(!by5.has(k))by5.set(k,g);
      if(!alts.has(k))alts.set(k,[x,g]);
    }
    const data={choices:[...alts.values()],strong:[...alts.values()].filter(([,g])=>g<4)};
@@ -1161,7 +1166,7 @@ function taraguchiPolicy(rows, random=Math.random){
  }
  function grade(m,x){
    const row=fifths(m).find(([p])=>p===x);
-   return row?row[1]:by5.get(key(m.concat(x)))
+   return row?row[1]:by5.get(key(m.concat(x),true))
  }
  function weighted(a,w){
    if(!a.length)throw Error('Empty opening list');
@@ -1240,17 +1245,42 @@ function tarUndo(){
  if(!tarStack.length)return;
  const prev=tarStack.pop();moves=prev.moves;me=prev.me;tar=prev.tar;tarSync()
 }
+function tarCanPut(){return tar&&['put','swap','four'].includes(tar.phase)}
+function tarOfferKey(i){return tarBook.key(moves.concat(i))}
+function tarConflict(i){
+ const k=tarOfferKey(i);
+ return tar.list.find(y=>y!==i&&tarOfferKey(y)===k)
+}
 function tarAct(action,x){
  if(!tar)return;
  const who=tarMine()?'내가':'AI가';
  const human=tarMine();
- if(human)tarSave();
- switch(tar.phase){
- case 'put':
-    if(action!=='place'||!tarBook.inside(x,moves.length+1)||moves.includes(x))return;
+ if(action==='place'){
+    const n=moves.length+1;
+    if(!tarCanPut()||!Number.isInteger(x)||x<0||x>=225||moves.includes(x))return;
+    if(n<=5&&!tarBook.inside(x,n))return notice(n===1?'첫 수는 중앙 H8입니다.':'중앙 '+(2*n-1)+'×'+(2*n-1)+' 안에 놓으세요.');
+    // A valid placement declines the swap and plays the move atomically.
+    if(human)tarSave();
     moves.push(x);
     tar.note=who+' '+coord(x)+'에 뒀습니다.';
-    tar.phase=moves.length===4?'four':'swap';break;
+    if(n===6)return tarFinish(tar.note);
+    tar.phase=n===4?'four':'swap';
+    return tarSync()
+ }
+ if(tar.phase==='offer'){
+    if(action==='toggle'&&!tar.list.includes(x)){
+       if(!tarBook.inside(x,8)||moves.includes(x))return;
+       const conflict=tarConflict(x);
+       if(conflict!==undefined)return notice(coord(conflict)+' 후보와 대칭인 자리입니다.');
+       if(tar.list.length>=10)return notice('후보를 다시 누르면 취소됩니다.');
+    }
+    if(action==='send'&&tar.list.length!==10)return;
+    if(action==='batch'&&(!Array.isArray(x)||x.length!==10||new Set(x.map(tarOfferKey)).size!==10)){
+       tar.phase='four';return tarAct('keep')
+    }
+ }
+ if(human)tarSave();
+ switch(tar.phase){
  case 'swap':
  case 'four':
     if(tar.phase==='four'&&action==='offer'){
@@ -1262,7 +1292,6 @@ function tarAct(action,x){
     tar.phase='put';break;
  case 'offer':
     if(action==='send'){
-       if(tar.list.length!==10)return;
        tar.phase='pick';tar.note='흑이 5수 후보 10개를 제안했습니다.'
     }else if(action==='batch'){
        tar.list=x;tar.phase='pick';tar.note='AI가 5수 후보 10개를 제안했습니다.'
@@ -1294,33 +1323,32 @@ function tarSync(){
  if(!tarMine())tarTimer=setTimeout(tarNext,tar.phase==='offer'?650:450)
 }
 function tarPoint(i){
- if(!tarMine()||i<0||i>=225)return;
- const n=moves.length+1;
- if(tar.phase==='put'){
-    if(moves.includes(i))return;
-    if(!tarBook.inside(i,n))return notice(n===1?'첫 수는 중앙 H8입니다.':'중앙 '+(2*n-1)+'×'+(2*n-1)+' 안에 놓으세요.');
-    tarAct('place',i)
- }else if(tar.phase==='offer'){
-    if(moves.includes(i))return;
-    if(!tar.list.includes(i)){
-       if(tar.list.length>=10)return notice('후보를 다시 누르면 취소됩니다.');
-       const k=tarBook.key(moves.concat(i));
-       if(tar.list.some(y=>tarBook.key(moves.concat(y))===k))return notice('이미 제안한 수와 대칭입니다.');
-    }
-    tarAct('toggle',i)
- }else if(tar.phase==='pick'){
+ if(!tarMine()||!Number.isInteger(i)||i<0||i>=225||moves.includes(i))return;
+ if(tarCanPut())return tarAct('place',i);
+ if(tar.phase==='offer')return tarAct('toggle',i);
+ if(tar.phase==='pick'){
     if(tar.list.includes(i))tarAct('pick',i);else notice('표시된 후보 중 하나를 고르세요.')
- }else notice('먼저 스왑 여부를 결정해 주세요.')
+ }
 }
 
 function tarDraw(){
  if(!tar)return;
  ctx.save();
- if(tar.phase==='put'){
+ if(tarCanPut()&&moves.length<5&&(tarMine()||tar.phase==='put')){
    const n=moves.length,l=point(7-n)-gap*0.46,side=(2*n+0.92)*gap;
    ctx.fillStyle='rgba(61,34,6,.17)';ctx.beginPath();ctx.rect(0,0,1400,1400);ctx.rect(l,l,side,side);ctx.fill('evenodd');
    ctx.strokeStyle='#196d5d';ctx.lineWidth=6;ctx.strokeRect(l,l,side,side);
    if(n===0){ctx.beginPath();ctx.arc(700,700,20,0,7);ctx.stroke()}
+ }
+ if(tar.phase==='offer'&&tarMine()&&tar.list.length){
+   const keys=new Set(tar.list.map(tarOfferKey));
+   ctx.strokeStyle='#a13a25';ctx.lineWidth=5;ctx.lineCap='round';
+   for(let p=0;p<225;p++){
+     if(moves.includes(p)||tar.list.includes(p)||!keys.has(tarOfferKey(p)))continue;
+     const [x,y]=xy(p).map(point);
+     ctx.beginPath();ctx.moveTo(x-10,y-10);ctx.lineTo(x+10,y+10);
+     ctx.moveTo(x-10,y+10);ctx.lineTo(x+10,y-10);ctx.stroke()
+   }
  }
  tar.list.forEach((p,i)=>{
    const [x,y]=xy(p).map(point);
@@ -1338,7 +1366,7 @@ function tarUI(){
  if(!active)return;
  const mine=tarMine(),phase=tar.phase,n=moves.length+1;
  const size=2*n-1;
- const title={put:n+'수 · '+names[turn()]+' 착수',swap:'스왑 여부 결정',four:'5수 방식 선택',offer:'5수 후보 제안',pick:'5수 하나 선택'}[phase];
+ const title={put:n+'수 · '+names[turn()]+' 착수',swap:mine?n+'수 · '+names[turn()]+' 착수':'스왑 여부 결정',four:mine?'5수 · 흑 착수':'5수 방식 선택',offer:'5수 후보 제안',pick:'5수 하나 선택'}[phase];
  $('status').textContent=(mine?'내 차례':'AI 차례')+' · '+title;
  $('phase').textContent='타라구찌 · 내 임시 돌 '+names[me]+' / AI '+names[1-me];
  $('total').textContent=phase==='offer'?tar.list.length+'/10':moves.length+'수';
@@ -1346,9 +1374,9 @@ function tarUI(){
  $('tarNote').textContent=tar.note;
  $('tarInfo').textContent=mine?({
     put:n===1?'중앙 H8에 흑돌을 놓으세요.':'중앙 '+size+'×'+size+' 안에 놓으세요.',
-    swap:moves.length===5?'스왑하면 흑을 잡습니다. 백이 6수를 둡니다.':'스왑하면 '+names[1-me]+'이 됩니다. 다음은 '+names[turn()]+' 차례입니다.',
-    four:'스왑하면 백이 되고, 새 흑은 5수를 하나만 둡니다.',
-    offer:'판 전체에서 대칭이 아닌 후보를 10개 고르세요. 다시 누르면 제외됩니다.',
+    swap:n===6?'판 어디든 백 6수를 두거나 스왑해 흑을 잡으세요.':'중앙 '+size+'×'+size+' 안에 바로 두거나 스왑하세요.',
+    four:'중앙 9×9 안에 바로 두면 5수가 정해집니다. 스왑하거나 후보 10개를 제안할 수도 있습니다.',
+    offer:'판 전체에서 10곳을 고르세요. ×는 대칭 자리입니다. 후보를 다시 누르면 취소됩니다.',
     pick:'번호를 누르면 그 돌이 흑 5수로 확정됩니다. 이어서 백 6수를 두세요.'
  }[phase]):'AI가 선택하고 있습니다.';
  $('tarActions').replaceChildren();
@@ -1359,7 +1387,6 @@ function tarUI(){
  }
  if(mine){
    if(phase==='swap'||phase==='four'){
-     button('taKeep',phase==='four'?'1개 두기':'유지하기','keep');
      button('taSwap','스왑','swap');
      if(phase==='four')button('taTen','10개 두기','offer');
    }
@@ -1371,8 +1398,17 @@ function tarUI(){
  $('engine').textContent='타라구찌 10';
 }
 function tarRestore(data){
- if(!data||!['swap','put','four','pick','offer'].includes(data.phase)||moves.length>5||!moves.every((x,i)=>tarBook.inside(x,i+1))||!Array.isArray(data.list)||data.list.length>10||!data.list.every(x=>tarBook.inside(x,8)&&!moves.includes(x))||new Set(data.list.map(x=>tarBook.key(moves.concat(x)))).size!==data.list.length)throw Error('opening state');
+ if(!data||!['swap','put','four','pick','offer'].includes(data.phase)||moves.length>5||!moves.every((x,i)=>tarBook.inside(x,i+1))||!Array.isArray(data.list)||data.list.length>10||!data.list.every(x=>tarBook.inside(x,8)&&!moves.includes(x))||(!['offer','pick'].includes(data.phase)&&data.list.length!==0))throw Error('opening state');
  if(data.phase==='pick'&&data.list.length!==10||data.phase==='swap'&&![1,2,3,5].includes(moves.length)||['four','pick','offer'].includes(data.phase)&&moves.length!==4||data.phase==='put'&&moves.length>4)throw Error('opening phase');
+ // Older saved offers may include shifted copies of the same shape.
+ const seen=new Set(),unique=data.list.filter(i=>{
+    const k=tarOfferKey(i);if(seen.has(k))return false;
+    seen.add(k);return true
+ });
+ if(unique.length!==data.list.length){
+    data=me===0?{phase:'offer',list:unique,note:'대칭으로 겹치는 후보를 제외했습니다.'}
+              :{phase:'four',list:[],note:'AI가 후보를 다시 고릅니다.'}
+ }
  tar=data;tarStack=[];tarSync()
 }
 $('tarStart').onclick=tarSelect;
@@ -1563,7 +1599,7 @@ async function think(isHint=false,check=false){
  }catch(e){fail(e)}
 }
 function at(e){let b=board.getBoundingClientRect();let [x,y]=[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map(v=>Math.round((v*1400-start)/gap));return x<0||x>14||y<0||y>14?-1:y*15+x}
-board.onpointermove=e=>{if(tar)return;if(e.pointerType!=='mouse'||busy||over||mode!=='edit'&&turn()!==me)return;let x=at(e);if(hover!==x){hover=x;draw()}};
+board.onpointermove=e=>{if(tar&&(!tarMine()||!tarCanPut()))return;if(e.pointerType!=='mouse'||busy||over||mode!=='edit'&&turn()!==me)return;let x=at(e);if(tar&&moves.length<5&&!tarBook.inside(x,moves.length+1))x=-1;if(hover!==x){hover=x;draw()}};
 board.onpointerleave=()=>{hover=-1;draw()};
 board.onclick=e=>{
  if(tar){tarPoint(at(e));return}
@@ -1614,7 +1650,7 @@ $('examples').onclick=()=>{
 for(let k of ['level','nums','bans'])$(k).onchange=()=>{hint=-1;if(k==='level')stats='';ui()};
 function modal(title,body){$('title').textContent=title;$('body').innerHTML=body;$('modal').showModal()}
 $('close').onclick=()=>$('modal').close();
-$('help').onclick=()=>modal('수담 · 렌주',`<p><b>타라구찌 룰로 시작</b>을 누르고 임시 색을 고르세요. 첫 수는 H8입니다. 2·3·4수는 중앙 3×3, 5×5, 7×7에서 두고, 매 수 뒤 상대가 색을 바꿀 수 있습니다.</p><p>4수 뒤 흑은 스왑하거나 5수를 1개 또는 10개 제안합니다. 스왑하면 새 흑은 1개만 둡니다. 단일 5수는 중앙 9×9 안에 두며, 백이 마지막 스왑을 결정합니다. 10개 방식은 판 전체에서 대칭 중복 없이 고릅니다. 백이 원하는 한 수를 눌러 확정하고 스왑 없이 6수를 둡니다. 6수부터는 일반 렌주 대국입니다.</p><p><b>랜덤 동등 5수</b>는 오프닝북에서 유불리 번호 4(동등)로 분류된 ${starts.length}개 수순 중 하나를 뽑아 원본 방향과 순서 그대로 놓습니다. 1수는 H8, 2수는 H9 또는 I9입니다. 6수는 백 차례입니다. 내 돌을 정한 뒤 대국 시작을 누르세요.</p><p><b>직접 배치</b>에서는 흑백을 번갈아 놓습니다. 빈 판에서 바로 시작하거나 기보를 붙여 넣어 이어 둘 수 있습니다. 흑은 33·44·장목이 금수이고 정확히 다섯 돌을 이으면 이깁니다. 백은 다섯 돌 이상이면 이깁니다.</p><p><b>AI 난이도</b> · 처음에는 수담 15단계로 시작합니다. 1~23단계는 수담 엔진을 사용하며, 목록 끝에서 랩피를 선택할 수 있습니다. 모든 단계에서 힌트는 랩피가 계산하며 바둑판의 초록색 원으로 표시합니다. 대국과 힌트 모두 랩피의 한 수 계산 시간은 최대 3초로 설정했습니다.</p>
+$('help').onclick=()=>modal('수담 · 렌주',`<p><b>타라구찌 룰로 시작</b>을 누르고 임시 색을 고르세요. 첫 수는 H8입니다. 2·3·4수는 중앙 3×3, 5×5, 7×7에서 두고, 매 수 뒤 상대가 색을 바꿀 수 있습니다.</p><p>판을 누르면 스왑 없이 바로 둡니다. 4수 뒤 흑은 직접 5수를 두거나 스왑, 10개 두기 중 하나를 선택할 수 있습니다. 스왑하면 새 흑은 1개만 둡니다. 단일 5수는 중앙 9×9 안에 두며, 백이 마지막 스왑을 결정합니다. 10개 방식에서는 판 가장자리까지의 거리와 무관하게 회전·반사로 같은 모양이 되는 후보를 ×로 표시하고 막습니다. 백이 원하는 한 수를 눌러 확정하고 스왑 없이 6수를 둡니다. 6수부터는 일반 렌주 대국입니다.</p><p><b>랜덤 동등 5수</b>는 오프닝북에서 유불리 번호 4(동등)로 분류된 ${starts.length}개 수순 중 하나를 뽑아 원본 방향과 순서 그대로 놓습니다. 1수는 H8, 2수는 H9 또는 I9입니다. 6수는 백 차례입니다. 내 돌을 정한 뒤 대국 시작을 누르세요.</p><p><b>직접 배치</b>에서는 흑백을 번갈아 놓습니다. 빈 판에서 바로 시작하거나 기보를 붙여 넣어 이어 둘 수 있습니다. 흑은 33·44·장목이 금수이고 정확히 다섯 돌을 이으면 이깁니다. 백은 다섯 돌 이상이면 이깁니다.</p><p><b>AI 난이도</b> · 처음에는 수담 15단계로 시작합니다. 1~23단계는 수담 엔진을 사용하며, 목록 끝에서 랩피를 선택할 수 있습니다. 모든 단계에서 힌트는 랩피가 계산하며 바둑판의 초록색 원으로 표시합니다. 대국과 힌트 모두 랩피의 한 수 계산 시간은 최대 3초로 설정했습니다.</p>
 <p>21단계부터 연속 공격과 상대의 반격을 추가로 탐색합니다. 최고 단계는 한 수에 최대 3초를 사용합니다.</p>
 <p><b>VCT</b>를 누르면 현재 차례에서 강제승을 찾습니다. 초록색 원은 이기는 첫 수입니다. 미확정은 탐색 범위 내에서 강제승을 찾지 못했다는 뜻입니다. 파란 원은 방어 후보, 주황 마름모는 맞사 후보입니다. 수순 옆에서 전술 예제를 선택할 수 있습니다.</p>
 <p>웹에서 랩피를 처음 실행하면 약 22MB를 내려받습니다. 기보는 기기 안에서 처리합니다.</p>
