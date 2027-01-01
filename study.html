@@ -330,7 +330,7 @@ canvas{border-radius:16px;box-shadow:0 4px #b3793c,0 10px 24px #513b2015}
    <div id="treeScroll"></div><button class="plain" id="boardJump">판으로 돌아가기 ↑</button>
   </section>
  </div>
- <footer><span>수담 5.1.2 · 렌주룰 15 × 15</span><a href="privacy.html">개인정보 처리</a><button class="plain" id="about">사용법 · 라이선스</button></footer>
+ <footer><span>수담 5.2.0 · 렌주룰 15 × 15</span><a href="privacy.html">개인정보 처리</a><button class="plain" id="about">사용법 · 라이선스</button></footer>
 </main>
 <div id="toast" hidden role="status"></div>
 <dialog id="modal"><div class="row modalTop"><h2 id="heading"></h2><button id="close" data-i="close" class="plain" aria-label="닫기"></button></div><div id="body"></div></dialog>
@@ -454,9 +454,9 @@ function evaluation(a){
  if(!a)return null;
  const pick=x=>{
    ok(x&&/^([+-]?M\d{1,3}|-?\d{1,6})$/.test(String(x.s))&&Array.isArray(x.pv)&&x.pv.length<=225&&x.pv.every(cell));
-   return {s:String(x.s),d:Number(x.d)||0,n:Number(x.n)||0,t:Number(x.t)||0,w:Math.max(0,Math.min(1,+x.w||0)),pv:x.pv}
+   return {foreign:true,s:String(x.s),d:Number(x.d)||0,n:Number(x.n)||0,t:Number(x.t)||0,w:Math.max(0,Math.min(1,+x.w||0)),pv:x.pv}
  };
- const v=pick(a);v.alts=(a.alts||[]).slice(0,6).map(pick);v.vct=!!a.vct;v.proofVersion=a.proofVersion===421?421:0;v.partial=!!a.partial;v.saved=Number(a.saved)||0;
+ const v=pick(a);v.alts=(a.alts||[]).slice(0,6).map(pick);v.vct=!!a.vct;v.vctLoss=v.vct&&a.vctLoss===true;v.proofVersion=a.proofVersion===421?421:0;v.partial=!!a.partial;v.saved=Number(a.saved)||0;
  v.past=(a.past||[]).slice(0,32).map(pick);v.stamp=Number(a.stamp)||0;return v
 }
 function clean(obj){
@@ -677,8 +677,8 @@ async function safeToSwitch(){
  return true
 }
 function setBook(next,make=false){
- stopRun();book=next;dirty=false;$('recover').hidden=true;$('save').classList.remove('bad');pinned=null;marker=null;phaseText='';
- indexTree();if(!make)snapshot();remember('last',book.id);$('title').value=book.title;
+ stopRun();proofMemory.clear();book=next;dirty=false;$('recover').hidden=true;$('save').classList.remove('bad');pinned=null;marker=null;phaseText='';
+ indexTree();loadLocalProofs();if(!make)snapshot();remember('last',book.id);$('title').value=book.title;
  headers();refresh();if(make)persist(null);else text('save','기기에 저장됨');
  $('modal').close()
 }
@@ -943,6 +943,204 @@ $('treeJump').onclick=()=>document.querySelector('.treePanel').scrollIntoView({b
 $('boardJump').onclick=()=>$('board').scrollIntoView({block:'start'});
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>{$('trail').scrollLeft=$('trail').scrollWidth}).observe($('trail'));
 
+// Ephemeral, exact-position proof index. Never hydrate this from a saved book.
+const VctProof=(()=>{
+ const key=position=>{
+   const a=[],b=[];
+   for(let i=0;i<position.length;i++)(i%2?b:a).push(position[i]);
+   return a.sort((x,y)=>x-y).join('.')+'|'+b.sort((x,y)=>x-y).join('.')
+ };
+ function replay(rules,start,line){
+   rules.reset();
+   for(const m of start)if(!Number.isInteger(m)||m<0||m>=225||rules.place(m)!==0)return false;
+   let code=0;
+   for(const m of line){
+     if(!Number.isInteger(m)||m<0||m>=225||code)return false;
+     code=rules.place(m);
+     if(code!==0&&code!==1+(start.length%2))return false
+   }
+   return true
+ }
+ // An attacker node needs one winning attack. Its child is a loss for the
+ // defender only because Quintet checked the complete defence tree there.
+ // Never run this on a PV, on partial output, or on imported annotations.
+ function walk(position,lines,put){
+   const root={kids:new Map(),loss:false,pv:lines[0]};
+   for(const line of lines){
+     let node=root;
+     for(let i=0;i<line.length;i++){
+       const m=line[i];
+       if(!node.kids.has(m))node.kids.set(m,{kids:new Map(),loss:!node.loss,pv:line.slice(i+1)});
+       node=node.kids.get(m)
+     }
+   }
+   const visit=(node,pos,parent,m)=>{
+     const ref=put(pos,node,parent,m);
+     for(const [cell,next]of node.kids)visit(next,pos.concat(cell),ref,cell)
+   };
+   visit(root,position,null,null)
+ }
+ function index(max=8192){
+   const map=new Map();
+   function put(board,loss,pv){
+     const id=key(board),prior=map.get(id);
+     if(prior&&prior.loss!==loss){map.delete(id);return}
+     if(prior&&prior.pv.length>=pv.length)return prior;
+     if(map.size>=max&&!prior)map.delete(map.keys().next().value);
+     const entry={board,loss,pv};
+     map.set(id,entry);return entry
+   }
+   function descendants(start,limit=512){
+     if(!map.size)return [];
+     const sets=[[],[]];start.forEach((m,i)=>sets[i%2].push(m));
+     const results=[];
+     for(const x of map.values()){
+       if(x.board.length<start.length||x.board.length>start.length+42)continue;
+       if(sets.every((set,c)=>set.every(m=>x.board.indexOf(m)%2===c)))results.push(x)
+     }
+     return results.sort((a,b)=>a.board.length-b.board.length).slice(0,limit)
+   }
+   return {put,descendants,get:board=>map.size?map.get(key(board)):null,
+     clear:()=>map.clear(),get size(){return map.size}}
+ }
+ return {key,index,walk,replay}
+})();
+
+// A bounded and exhaustive proof of which first moves still need search.
+// No assumptions about the engine's candidate list or the last move.
+const responseSets=(()=>{
+ const segments=[];
+ for(const [dx,dy] of [[1,0],[0,1],[1,1],[1,-1]])for(let x=0;x<15;x++)for(let y=0;y<15;y++){
+   if(x+4*dx>14||y+4*dy<0||y+4*dy>14)continue;
+   const line=[];for(let j=0;j<5;j++)line.push(x+dx*j+15*(y+dy*j));
+   segments.push(line)
+ }
+ const cached=new Map();
+ function analyse(seq,rules){
+    if(seq.length<6||seq.length>221)return null;
+    const key=VctProof.key(seq);
+    if(cached.has(key))return cached.get(key);
+    if(cached.size>=96)cached.delete(cached.keys().next().value);
+    const result=inspect(seq,rules);cached.set(key,result);return result
+ }
+ function inspect(seq,rules){
+   const b=new Uint8Array(225),self=seq.length%2+1,enemy=3-self;
+   for(let i=0;i<seq.length;i++)b[seq[i]]=i%2+1;
+   const finish=[null,new Set(),new Set()],next=[null,new Map(),new Map()];
+   function add(c,m,p){let pool=next[c].get(m);if(!pool)next[c].set(m,pool=new Set());pool.add(p)}
+   for(const seg of segments){
+     let side=0,gap=-1,other=-1,skip=false;
+     for(const m of seg){
+       if(!b[m]){
+         if(gap<0)gap=m;else if(other<0)other=m;else{skip=true;break}
+       }else if(!side)side=b[m];else if(side!==b[m]){skip=true;break}
+     }
+     if(skip||gap<0||!side)continue;
+     if(other<0)finish[side].add(gap);
+     else{add(side,gap,other);add(side,other,gap)}
+   }
+   // If our side may already have five, let the normal win search handle it.
+   if(finish[self].size)return null;
+   const direct=[...finish[enemy]], forks=[];
+   for(const [move,set] of next[enemy])if(set.size>=2)forks.push([move,[...set]]);
+   if(!direct.length&&!forks.length)return null;
+   const restore=()=>{rules.reset();for(const m of seq)if(rules.place(m)!==0)return false;return true};
+   const remaining=[],excluded=[],banned=[];
+   // Refuse to count any dubious black endpoint, including overlines.
+   function blackEnd(m){
+     let five=false;
+     for(const [dx,dy]of [[1,0],[0,1],[1,1],[1,-1]]){
+       let len=1;
+       for(let q of [-1,1]){
+         let x=m%15,y=m/15|0;
+         for(;;){x+=dx*q;y+=dy*q;if(x<0||x>=15||y<0||y>=15||b[x+15*y]!==1)break;len++}
+       }
+       if(len>5)return false;if(len===5)five=true
+     }
+     return five
+   }
+   for(let m=0;m<225;m++){
+     if(b[m])continue;
+     if(!restore())return null;
+     const result=rules.place(m);
+     if(result===1||result===2)return null;
+     if(result!==0){if(self!==1||![3,4,6].includes(result))return null;banned.push(m);continue}
+     const win=direct.find(p=>p!==m);
+     if(win!==undefined){
+       if(rules.place(win)===enemy){excluded.push([m,win]);continue}
+       if(!restore()||rules.place(m)!==0)return null
+     }
+     let killed=false;
+     const counter=next[self].get(m);
+     for(const [f,ends]of forks){
+       if(m===f||counter&&(counter.size!==1||!counter.has(f)))continue;
+       let live=ends.filter(x=>x!==m);
+       if(live.length<2)continue;
+       if(enemy===1){
+         // A white stone can change whether the attacking black fork is legal.
+         if(!restore()||rules.place(m)!==0)return null;
+         const code=rules.place(f);
+         if(code===1){excluded.push([m,f]);killed=true;break}
+         if(code!==0)continue;
+         b[m]=self;b[f]=enemy;
+         live=live.filter(blackEnd);b[m]=0;b[f]=0;
+         if(live.length<2)continue
+       }
+       // No counter-five exists, even when considering overlines as potential
+       // counters. One stone cannot occupy both winning points.
+       excluded.push([m,f,live[0],live[1]]);killed=true;break
+     }
+     if(!killed)remaining.push(m)
+   }
+   return excluded.length?{remaining,excluded,banned,side:self-1}:null
+ }
+ return {analyse}
+})();
+
+const proofMemory=VctProof.index();
+// Column 6 exists only on this browser's privately saved row. Both import
+// decoders and the portable exporter strip it. Match the full, colored
+// position as well as the outcome before accepting a local result.
+function proofBinding(board,ev){
+ return 'qt421/'+(ev.vctLoss?'L':'W')+'/'+VctProof.key(board)
+}
+function loadLocalProofs(){
+ proofMemory.clear();
+ let n=0;
+ for(let i=book.rows.length-1;i>=0&&n<8192;i--){
+   const r=row(i),v=r[5];
+   if(!r[6]||!v?.vct||!verifiedVct(v))continue;
+   const board=seqOf(i);
+   if(r[6]===proofBinding(board,v)){proofMemory.put(board,v.vctLoss,v.pv);n++}
+ }
+}
+// Called only for complete, locally checked Quintet trees, after every move
+// passed the board's independent Renju legality and game-end checks.
+function markProvenTree(id,position,lines,touched){
+ let proofs=0;
+ VctProof.walk(position,lines,(seq,node,parent,m)=>{
+   const idx=parent==null?id:kids(parent).find(k=>row(k)[1]===m);
+   if(idx==null)throw Error('검증한 수순을 연결할 수 없습니다.');
+   if(!node.pv.length&&!verifyBase(seq))return idx;
+   const prev=row(idx)[5];
+   const item={vct:true,proofVersion:421,vctLoss:node.loss,s:'0',w:node.loss?0:1,
+     d:0,t:0,n:0,alts:[],pv:node.pv,saved:idx===id?lines.length:node.kids.size,stamp:Date.now()};
+   if(prev&&mate(prev)&&prev.s.startsWith('-')===node.loss&&prev.pv?.[0]!==node.pv[0])item.alts.push({...prev,alts:[]});
+   row(idx)[5]=withScores(prev,item);row(idx)[6]=proofBinding(seq,item);
+   proofMemory.put(seq,node.loss,node.pv);
+   touched.push(idx);proofs++;
+   return idx
+ });
+ return proofs
+}
+function verifiedVct(v){return !!(v?.vct||v?.childVct)&&v.proofVersion===421&&!v.partial}
+function provenWin(v){return verifiedVct(v)&&!v.vctLoss}
+function storedScore(v){
+ if(!v.vct)return v;
+ const loss=v.vctLoss??v.s.startsWith('-');
+ return {...v,s:'0',vctLoss:loss,w:loss?0:1}
+}
+
 const canRelax=typeof WebAssembly==='object'&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,16,1,14,0,65,0,253,15,65,0,253,15,253,128,2,26,11]));
 const cores=Math.max(1,Math.min(32,navigator.hardwareConcurrency||2));
 const compactDevice=/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)||navigator.userAgentData?.mobile||navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent);
@@ -997,30 +1195,42 @@ function withScores(prev,value){
  if(prev)for(const x of [prev,...(prev.alts||[]),...(prev.past||[])]){
    const m=x.pv[0];if(m==null||used.has(m)||x.vct||x.partial)continue;
    used.add(m);const {s,w,pv,d,n,t}=x;past.push({s,w,pv,d,n,t});
+   if(x.foreign)past.at(-1).foreign=true;
+   if(x.liveOnly)past.at(-1).liveOnly=true;
    if(past.length===32)break
  }
  current.past=past;return current
 }
+const closedReplies=new WeakSet();
 function fromChild(id,checkReply=true){
+ if(checkReply&&!verifiedVct(row(id)[5])&&(closedReplies.has(row(id))||row(id)[7]===1)){
+   const settled=defenceState(id);
+   if(settled?.closed){
+     const v=defenceOutcome(settled);
+     return {s:'+M500',w:1,pv:[row(id)[1],...v.pv],d:0,n:0,t:0,alts:[],source:'방어 확인',derived:true,forcedChild:true}
+   }
+ }
  let c=row(id)[5];const m=row(id)[1];
  // A child with a known winning reply is refuted. Stop at that edge:
  // one refuted defence never establishes a forced loss at its parent.
  if(checkReply&&!mate(c)&&!c?.vct){
    for(const j of kids(id)){
      const leaf=row(j)[5];
-     if(!mate(leaf)||!leaf.s.startsWith('-M'))continue;
+     if(!(verifiedVct(leaf)&&leaf.vctLoss)&&(!mate(leaf)||!leaf.s.startsWith('-M')))continue;
      const back=fromChild(j,false);if(back){c=back;break}
    }
  }
- if(!c||c.partial&&!c.vct||!c.pv.length||c.pv.includes(m))return;
+ if(!c||c.partial||!c.pv.length&&!verifiedVct(c)||c.pv.includes(m))return;
  if(c.vct&&c.proofVersion!==421)return;
+ if(verifiedVct(c))return {s:'0',w:c.vctLoss?1:0,pv:[m,...c.pv],childVct:true,proofVersion:421,vctLoss:!c.vctLoss,
+   d:0,n:0,t:0,stamp:c.stamp,foreign:c.foreign,liveOnly:c.liveOnly,source:'다음 국면',derived:true};
  const loss=c.s.startsWith('-'),dist=Number(c.s.replace(/[+-]?M/,''))+1;
  if(mate(c)&&loss&&c.alts?.some(v=>!v.s.startsWith('-M')))return;
  return {s:c.vct?'0':mate(c)?(loss?'+M':'-M')+dist:String(-Number(c.s)),w:1-c.w,pv:[m,...c.pv],childVct:c.vct,
-   d:c.d,n:c.n,t:c.t,stamp:c.stamp,source:'다음 국면',derived:true}
+   d:c.d,n:c.n,t:c.t,stamp:c.stamp,foreign:c.foreign,liveOnly:c.liveOnly,source:'다음 국면',derived:true}
 }
-function positionValues(id){
- const current=id===book.now?probeValue:null,stored=row(id)[5],ev=current||stored,map=new Map();
+function positionValues(id,savedOnly=false){
+ const current=!savedOnly&&id===book.now?probeValue:null,stored=row(id)[5],ev=current||stored,map=new Map();
  const put=(v,source)=>{const m=v?.pv?.[0];if(m!=null&&!map.has(m))map.set(m,{...v,source})};
  if(ev)for(const v of [ev,...(ev.alts||[])])put(v,'');
  if(current&&stored)for(const v of [stored,...(stored.alts||[])])put(v,'저장');
@@ -1034,19 +1244,63 @@ function positionValues(id){
    // Prefer deeper evidence for that move only. An estimate never demotes a mate.
    const depth=(c.d||0)+1,prior=old?.d||0;
    const newer=(c.stamp||0)>(old?.stamp??ev?.stamp??0);
-   if(!old||(!mate(old)&&!old.vct&&(mate(c)||c.childVct||depth>prior||depth===prior&&newer)))map.set(m,c)
+   if(!old||c.forcedChild&&!verifiedVct(old)||verifiedVct(c)&&!verifiedVct(old)||(!mate(old)&&!old.vct&&(mate(c)||c.childVct||depth>prior||depth===prior&&newer)))map.set(m,c)
  }
  return Array.from(map.values())
 }
+// The defence list is exhaustive. Current-session estimates, imported
+// labels and unverified tactical paths cannot close a position.
+function defenceState(id=book.now){
+ if(!book||id===book.now&&over)return;
+ const seq=id===book.now?moves:seqOf(id);
+ if(seq.length<6)return;
+ const shape=responseSets.analyse(seq,Verify);
+ if(!shape)return;
+ const saved=positionValues(id,true);
+ const values=new Map(saved.map(x=>[x.pv[0],x]));
+ const pending=[],lost=[];
+ for(const m of shape.remaining){
+   const v=values.get(m);
+   if(v&&!v.foreign&&!v.partial&&!v.liveOnly){
+     if(provenWin(v)||mate(v)&&!v.s.startsWith('-'))return;
+     if(verifiedVct(v)&&v.vctLoss||mate(v)&&v.s.startsWith('-')){lost.push(v);continue}
+   }
+   pending.push(m)
+ }
+ if(!pending.length)closedReplies.add(row(id));
+ return {shape,pending,lost,total:shape.remaining.length,closed:!pending.length}
+}
+function defenceOutcome(status){
+ const d=status.lost.slice().sort((a,b)=>(Number(b.s.split('M')[1])||0)-(Number(a.s.split('M')[1])||0))[0];
+ return {s:'0',w:0,pv:d?.pv||[],d:0,n:0,t:0,alts:[],closure:status}
+}
+function defenceReason(status){
+ const {shape}=status;
+ const immediate=shape.excluded.every(e=>e.length===2);
+ return '나머지 '+shape.excluded.length+'곳은 '+(immediate?'두 수 안에':'네 수 안에')+' 패배'+(shape.banned.length?' · 금수 '+shape.banned.length+'곳 제외':'')
+}
+function defenceMeter(d){
+ if(!d||d.closed)return;
+ const row=$('defences');row.hidden=false;
+ row.textContent=player(d.shape.side)+' 방어 '+d.lost.length+'/'+d.total+'곳 패배 확인 · '+d.pending.slice(0,6).map(coord).join(' ')+(d.pending.length>6?' 외 '+(d.pending.length-6)+'곳':'')+' 남음';
+ showCover({checked:d.total,wins:d.lost.length});
+ $('progressRow').title=defenceReason(d);
+ text('covered',d.lost.length+'곳 패배 확인')
+}
 function candidates(){
  const ev=probeValue||row()[5],values=positionValues(book.now);
+ const defence=defenceState();
+ if(defence?.closed&&!verifiedVct(ev))return {main:defenceOutcome(defence),values:positionValues(book.now,true)};
+ const forced=values.find(x=>provenWin(x)&&!marks[x.pv[0]]);
+ if(forced)return {main:forced,values:[forced,...values.filter(x=>x!==forced)]};
+ if(verifiedVct(ev))return {main:ev,values};
  const wins=values.filter(x=>mate(x)&&x.s[0]!=='-'&&!marks[x.pv[0]]);
  if(wins.length&&!ev?.vct){
    const best=wins.sort((a,b)=>Number(a.s.split('M')[1])-Number(b.s.split('M')[1]))[0];
    return {main:best,values:[best,...values.filter(v=>v!==best)]}
  }
  const first=ev&&values.find(x=>x.pv[0]===ev.pv[0]);
- if(ev?.vct||mate(ev))return {main:first,values};
+ if(ev?.vct||mate(ev)&&!verifiedVct(first))return {main:first??ev,values};
  // Compare from the side to move regardless of the user's display perspective.
  const viable=values.filter(v=>!mate(v)&&!v.vct&&!v.childVct&&!v.partial&&!marks[v.pv[0]]&&v.source!=='이전');
  const refuted=first?.derived&&(first.childVct||mate(first));
@@ -1059,7 +1313,7 @@ function candidates(){
 function recordAt(id,x){
  const prev=row(id)[5];
  let next=withScores(prev,x);
- if(prev&&((prev.vct&&prev.proofVersion===421)||mate(prev)&&!mate(next))){
+ if(prev&&!verifiedVct(next)&&((prev.vct&&prev.proofVersion===421)||mate(prev)&&!mate(next))){
    next=withScores(next,prev)
  }
  row(id)[5]=next
@@ -1068,6 +1322,7 @@ function recordAt(id,x){
 // this move and belong to the parent, not to the position after playing it.
 function winTag(x){
  const n=Number(x.s.split('M')[1]);
+  if(n>225)return x.s.startsWith('-')?'L':'W';
  return (x.s.startsWith('-')?'L':'W')+n
 }
 function markedTree(){
@@ -1077,9 +1332,9 @@ function markedTree(){
    const childrenByMove=new Map(kids(id).map(j=>[row(j)[1],j]));
    const details=[];
    for(const v of positionValues(id)){
-     if(!mate(v)||v.partial||!v.pv?.length)continue;
-     const m=v.pv[0],full=winTag(v);
-     if(!Number.isInteger(m)||m<0||m>=225||Number(full.slice(1))<1)continue;
+     if(!mate(v)&&!verifiedVct(v)||v.partial||!v.pv?.length)continue;
+   const m=v.pv[0],full=verifiedVct(v)?(v.vctLoss?'L':'W'):winTag(v);
+     if(!Number.isInteger(m)||m<0||m>=225||full.length>1&&Number(full.slice(1))<1)continue;
      const tag=full.length<=3?full:full[0]+'+';
      let j=childrenByMove.get(m);
      if(j==null){
@@ -1106,23 +1361,29 @@ function markedTree(){
  return {...book,rows}
 }
 function scoreText(x,short=false,who=turn()){
+ if(x.forcedChild)return short?'W':player(who)+'승 · 방어 확인';
+ if(x.closure){
+   const n=x.closure.total;
+   return short?'L':player(1-x.closure.shape.side)+'승 · '+(n?'방어 '+n+'/'+n+' 확인':'방어 불가')
+ }
+ if(verifiedVct(x))return short?(x.vctLoss?'L':'W'):player(x.vctLoss?1-who:who)+'승 · VCT';
  if(x.childVct)return player(1-who)+' VCT';
- if(x.vct)return short?(x.proofVersion===421?'VCT':'이전'):player(who)+' VCT'+(x.proofVersion===421?'':' · 이전 기록');
+ if(x.vct)return short?(x.proofVersion===421?'VCT':'이전'):player(x.vctLoss?1-who:who)+' VCT'+(x.proofVersion===421?'':' · 이전 기록');
  if(mate(x)){
   const black=who===Number(x.s.startsWith('-'));
-  return short?winTag(x):(black?'흑승 ':'백승 ')+x.s.replace(/[+-]/g,'')
+  return short?winTag(x):(black?'흑승 ':'백승 ')+(Number(x.s.split('M')[1])>225?'· 거리 미정':x.s.replace(/[+-]/g,''))
  }
  const pov=settings.view==='black'?0:who,invert=who!==pov,n=Number(x.s)*(invert?-1:1);
  let text=settings.pct?((invert?1-x.w:x.w)*100).toFixed(short?0:1)+'%':(n>0?'+':'')+n;
  return short?text:player(pov)+(settings.pct?' 추정 ':' ')+text
 }
 function renderAnalysis(){
- const {main:ev,values,refuted}=candidates(),state=refuted?'저장한 응수에서 패배 · 다른 방어 확인':ev?.derived?(mate(ev)?'다음 국면에서 확인한 승리':'다음 국면의 평가 반영'):ev?.vct?'Quintet 전술 트리':mate(ev)?'랩피 승패 표시':ev?'저장한 분석':'현재 국면에서 분석을 시작하세요';
+ const {main:ev,values,refuted}=candidates(),state=ev?.closure?defenceReason(ev.closure):verifiedVct(ev)?'Quintet 강제승 확인 · '+(ev.saved||1)+'개 수순':refuted?'저장한 응수에서 패배 · 다른 방어 확인':ev?.derived?(mate(ev)?'다음 국면에서 확인한 승리':'다음 국면의 평가 반영'):ev?.vct?'Quintet 전술 트리':mate(ev)?'랩피 승패 표시':ev?'저장한 분석':'현재 국면에서 분석을 시작하세요';
  text('score',ev?scoreText(ev):refuted?'다른 방어 확인':over||'분석 대기');
  const pct=ev?100*(turn()?1-ev.w:ev.w):50;
  $('bar').firstElementChild.style.width=pct+'%';
- text('work',ev?(ev.vct?(ev.partial?'대표 수순':'트리 확인'):(ev.d?'깊이 '+ev.d+' · ':'')+Intl.NumberFormat('ko-KR',{notation:'compact'}).format(ev.n||0)+' 노드'):'');
- text('stage',(!busy&&(refuted||ev?.derived))?state:phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
+ text('work',ev?.closure?'':ev?(ev.vct?(ev.partial?'대표 수순':'트리 확인'):(ev.d?'깊이 '+ev.d+' · ':'')+Intl.NumberFormat('ko-KR',{notation:'compact'}).format(ev.n||0)+' 노드'):'');
+ text('stage',ev?.closure||(!busy&&(refuted||ev?.derived))?state:phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
  $('auto').disabled=!!over||!moves.length;$('auto').hidden=busy;
  for(let k of ['replies','vct'])$(k).disabled=busy||!!over||!moves.length;
  $('stop').hidden=!busy;$('line').disabled=!ev?.pv?.length;
@@ -1132,7 +1393,7 @@ function renderAnalysis(){
  $('priorResult').hidden=!signal||mate(ev)||!!ev?.vct;
  if(!$('priorResult').hidden)text('priorResult','앞 국면에서 '+coord(last)+' '+scoreText(signal,false,1-turn())+' · 이 자리의 평가는 별도입니다.');
  $('results').replaceChildren();
- $('legend').hidden=!values.some(mate)&&!kids().some(id=>/^L(?:[0-9]+|[+])$/.test(row(id)[3]));
+ $('legend').hidden=!values.some(v=>mate(v)||verifiedVct(v))&&!kids().some(id=>/^L(?:[0-9]+|[+])$/.test(row(id)[3]));
  for(let [i,x]of values.slice(0,8).entries()){
   if(!x.pv.length)continue;
   const el=button('',()=>viewLine(x),x.source?'cand recalled':'cand');
@@ -1165,7 +1426,7 @@ function insertLine(parent,startSeq,pv,src,touched){
 }
 // At a double winning threat, include the two natural blocks and the
 // final five. Check each branch with the exact same rules used on the board.
-function addFinish(id,seq,src,touched){
+function addFinish(id,seq,src,touched,more){
  if(seq.length>223||!verifyBase(seq))return;
  const attacker=1-seq.length%2, board=new Uint8Array(225);
  seq.forEach((x,i)=>board[x]=1+i%2);
@@ -1184,7 +1445,7 @@ function addFinish(id,seq,src,touched){
  for(let d of wins){
   for(let w of wins)if(d!==w){
     verifyBase(seq);if(Verify.place(d)===0&&Verify.place(w)===attacker+1){
-      insertLine(id,seq,[d,w],src,touched);break
+      if(insertLine(id,seq,[d,w],src,touched)>=0)more?.push([d,w]);break
     }
   }
  }
@@ -1301,10 +1562,20 @@ function run(mode,via=[]){
  if(!moves.length)return notice('한 수 이상 둔 뒤 분석해 주세요.');
  if(over||!verifyBase(moves))return notice('대국이 끝났거나 금수인 국면입니다.');
  stopRun();marker=null;$('mark').setAttribute('aria-pressed',false);
- const worker=new Worker('study-worker-e216c40ba1b5.js'),job=active={worker,hw:{},mode,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set(),scores:new Map(),tested:new Set()};
+ const defence=mode==='auto'&&!via.length?defenceState():null;
+ if(defence?.closed&&!verifiedVct(row()[5])){if(row()[7]!==1){row()[7]=1;persist([book.now],false)}phaseText=defenceReason(defence);probeValue=null;renderAnalysis();draw();return}
+ if(mode==='auto'&&!via.length&&candidates().main?.forcedChild){
+   phaseText='응수 전체 확인 · 추가 탐색 없음';probeValue=null;renderAnalysis();draw();return
+ }
+ if(mode==='auto'&&!via.length&&verifiedVct(row()[5])&&proofMemory.get(moves)?.loss===row()[5].vctLoss){
+   phaseText='Quintet 검증 결과 재사용 · 추가 탐색 없음';probeValue=null;
+   renderAnalysis();draw();return
+ }
+ const targeted=defence?.lost.length>0&&!mate(row()[5])&&!verifiedVct(row()[5]);
+ const worker=new Worker('study-worker-0e822c34b7ad.js'),job=active={worker,hw:{},mode,defence, targeted,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set(),scores:new Map(),tested:new Set()};
  busy=true;clockStart=Date.now();phaseText='분석 준비 중';showDescent([],phaseText);$('progressRow').hidden=true;renderAnalysis();
  function tick(){drawRate(job);const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.peer&&job.peerPoint!=null?coord(job.peerPoint)+' · ':'')+(job.studied?job.studied+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
- tick();watch=setInterval(tick,1000);
+ tick();watch=setInterval(tick,1000);if(defence?.lost.length)defenceMeter(defence);
  function recover(){
     if(singlePage||job.complete||mode==='vct')return false;
     singlePage=true;stopRun();notice('호환 모드로 분석을 다시 시작합니다.');run(mode,via);return true
@@ -1313,9 +1584,12 @@ function run(mode,via=[]){
  worker.onmessage=event=>{if(event.target===job.worker)receive(event.data)};
  function receive(q){
    if(active!==job||hardwareInfo(job,q,'main'))return;
+   if(q.type==='evidence'){job.evidence=q;return}
    try{
     const p=q.path||[],full=job.base.concat(p),atRoot=!p.length;
     if(q.type==='defences'){
+      const d=job.defence&&defenceState();
+      if(d?.lost.length&&!d.closed){defenceMeter(d);return}
       showCover(q);if(job.complete)$('progressRow').hidden=true;
       const node=$('defences'),side=full.length%2;
       node.hidden=!!job.complete||!q.checked;
@@ -1340,13 +1614,17 @@ function run(mode,via=[]){
      phaseText=q.name+(!atRoot?' · '+full.length+'수 '+coord(p.at(-1)):'');text('stage',phaseText);return
     }
     if(q.type==='error'){if(q.mt&&recover())return;stopRun('분석 중단');return notice(q.reason)}
-    if(q.type==='done'){stopRun(job.partial?'일부 수순 미검증 · 확인된 수만 저장':q.reason);return}
+    if(q.type==='done'){
+      const label=q.reason+(job.proofs?' · Quintet '+job.proofs+'곳':'');
+      stopRun((job.partial?'일부 수순 미검증 · 확인된 수만 저장':label)+(q.proofHits?' · '+q.proofHits+'회 재사용':''));return
+    }
     if(q.type==='coverage'){phaseText='방어 후보 '+q.count+'개 확인';return}
     if(q.type==='live'){
+     if(atRoot&&verifiedVct(row()[5])&&proofMemory.get(job.base))return;
      // A completed loss at a child may be visible when the user immediately goes back.
      if(!atRoot&&mate(q.value)){
        const touched=[],j=insertLine(job.root,job.base,p,4,touched);
-       if(j>=0){recordAt(j,q.value);persist([...touched,j]);draw();renderAnalysis()}
+       if(j>=0){recordAt(j,{...q.value,liveOnly:true});persist([...touched,j]);draw();renderAnalysis()}
      }
      if(atRoot){
        probeValue=q.value;
@@ -1359,14 +1637,21 @@ function run(mode,via=[]){
     }
     const touched=[],id=insertLine(job.root,job.base,p,4,touched);if(id<0)return;
     if(q.type==='proof'){
-      let ok=0,best;
+      let ok=0,best;const fullLines=[];
       for(let line of q.lines)if(line.length){
        const end=insertLine(id,full,line,3,touched);
-       if(end>=0){ok++;best??=line;if(ok<=160)addFinish(end,full.concat(line),3,touched)}
+       if(end>=0){
+         ok++;best??=line;
+         const more=[];
+         if(ok<=160)addFinish(end,full.concat(line),3,touched,more);
+         if(more.length)for(const suffix of more)fullLines.push(line.concat(suffix));else fullLines.push(line)
+       }
       }
       if(!ok)return;
       let v=row(id)[5];
-      if(q.checked&&ok===q.lines.length){
+      if(q.checked&&ok===q.lines.length&&!q.partial){
+         job.proofs=(job.proofs||0)+markProvenTree(id,full,fullLines,touched)
+      }else if(q.checked&&ok===q.lines.length){
         const item={vct:true,proofVersion:421,partial:q.partial,s:'0',w:1,d:0,t:0,n:0,alts:[],pv:best,saved:ok,stamp:Date.now()};
         if(v&&mate(v))item.alts.push({...v,alts:[]});
         row(id)[5]=withScores(v,item)
@@ -1375,14 +1660,27 @@ function run(mode,via=[]){
       job.lines+=ok
     }else if(q.type==='sample'){
       job.studied++;
-      const v={...q.value,stamp:Date.now()},prev=row(id)[5];
-      recordAt(id,v);
+      const v={...storedScore(q.value),stamp:Date.now()},prev=row(id)[5];
+      if(!v.vct||!verifiedVct(prev))recordAt(id,v);
+      if(v.vct&&proofMemory.get(full)?.loss===v.vctLoss)row(id)[6]=proofBinding(full,v);
       {
         for(let x of [v,...v.alts])if(x.pv?.length)insertLine(id,full,x.pv,2,touched)
       }
     }
     if(atRoot)probeValue=null;
-    persist([...new Set([...touched,id])]);branches();renderAnalysis();draw()
+    persist([...new Set([...touched,id])]);branches();renderAnalysis();draw();
+    if(job.defence&&active===job){
+      const d=defenceState();
+      if(d?.closed&&!verifiedVct(row()[5])){
+        job.complete=true;row()[7]=1;persist([book.now],false);stopRun(defenceReason(d));return
+      }
+      if(d?.lost.length&&!job.complete){
+        defenceMeter(d);
+        if(!job.targeted&&d.lost.length>=2&&d.pending.length<=d.lost.length&&!mate(row()[5])&&!verifiedVct(row()[5])){
+          stopRun();run('auto');return
+        }
+      }
+    }
    }catch(e){stopRun('자동 추가 실패');warn(e)}
  };
  const evaluated=new Set(candidates().values.map(v=>v.pv[0]));
@@ -1397,8 +1695,8 @@ function run(mode,via=[]){
      if(b!=null)forced.push([m,b])
    }
  }
- const plan=threadPlan(mode==='auto'&&settings.parallel&&!via.length&&!review.length,mode==='vct');
- const request={threads:plan.main,fast:plan.fast,mode,forced,moves:job.base,via,missing,review,revisit:mode==='auto'&&!via.length?previousFocus():[],rules:ruleData,hash:settings.hash,count:settings.count,learned:settings.learned===true};
+ const plan=threadPlan(!targeted&&mode==='auto'&&settings.parallel&&!via.length&&!review.length,mode==='vct');
+ const request={defence:targeted?{pending:defence.pending}:null,proven:mode==='auto'?proofMemory.descendants(job.base):[],threads:plan.main,fast:plan.fast,mode,forced,moves:job.base,via,missing,review,revisit:mode==='auto'&&!via.length?previousFocus():[],rules:ruleData,hash:settings.hash,count:settings.count,learned:settings.learned===true};
  worker.postMessage(request);
  // A second, independent search stays at the original board. A branch score,
  // an isolated live mate or an error must never interrupt the main search.
@@ -1407,7 +1705,7 @@ function run(mode,via=[]){
      if(active!==job||job.complete||over)return;
      let peer;
      try{
-       peer=job.peer=new Worker('study-worker-e216c40ba1b5.js');
+       peer=job.peer=new Worker('study-worker-0e822c34b7ad.js');
        peer.onerror=e=>{e.preventDefault();if(job.peer===e.target)releasePeer(job)};
        let streak=0,previous=null,point=onlyBlock(job.base)??null;
        if(point!==null)job.peerPoint=point;
@@ -1436,7 +1734,7 @@ function run(mode,via=[]){
          const old=peer;
          let next;
          try{
-           next=new Worker('study-worker-e216c40ba1b5.js');
+           next=new Worker('study-worker-0e822c34b7ad.js');
            next.onmessage=old.onmessage;
            next.onerror=old.onerror;
            old.terminate();
@@ -1487,7 +1785,7 @@ function run(mode,via=[]){
          let follow=peer;
          if(q.type==='live'||point!==null){
            try{
-             follow=new Worker('study-worker-e216c40ba1b5.js');
+             follow=new Worker('study-worker-0e822c34b7ad.js');
              follow.postMessage({...request,mode:'continue',result:v})
            }catch{
              if(follow!==peer)follow.terminate();
@@ -1773,7 +2071,7 @@ $('prefs').onclick=()=>{
  $('apply').onclick=()=>{savePrefs();$('modal').close();renderAnalysis();renderTree(true);draw()}
 };
 $('help').onclick=$('about').onclick=()=>{
- dialog('연구판 사용법','<h3>기보 편집</h3><p>빈 곳을 눌러 흑백을 번갈아 둡니다. 기존 돌이나 수순을 누르면 해당 시점으로 이동합니다. 앞에서 다른 수를 두면 원래 갈래가 남습니다. 좌우 방향키는 한 수, 위아래는 분기 사이를 이동합니다.</p><p>자리 표시를 고른 뒤 판을 누르면 글자만 기록합니다. 휴지통 버튼은 현재 수부터 이어지는 갈래를 지웁니다. 기보함에서는 기보 전체를 휴지통에 옮기거나 복구할 수 있습니다.</p><h3>자동 연구</h3><p>자동 연구는 다음 후보를 스스로 따라가서 읽고, 앞 국면으로 돌아와 다른 대응을 조사합니다. 방어가 여러 갈래로 나뉘면 각각 깊이 읽고 앞 국면으로 돌아가 재검토합니다. 두 곳 이상에서 통했던 공격은 새 방어에도 직접 놓아 봅니다.</p><p> 흑 응수 12곳 검토 · 3곳에서 백승 표시는 이번 연구에서 살핀 흑의 응수 중 세 곳에 백이 이기는 수가 나왔다는 뜻입니다. 남은 응수와 전체 승패는 따로 확인합니다. 멈춘 뒤에는 기보에서 흑 응수를 하나씩 눌러 보세요. 수순이 달라도 같은 돌 배치라면 이미 들인 탐색량을 합산합니다. 장시간 풀리지 않으면 처음의 다른 후보도 비교합니다. 주요 수순은 기보에 남습니다.</p><p>집중 탐색을 병행하면 랩피가 시작 국면도 따로 읽습니다. 첫 후보들을 직접 확인한 뒤 순위를 갱신합니다. 평가가 비슷하면 사를 만드는 수와 응수를 깊게 확인한 수를 우선합니다. 바로 막아야 할 곳이 하나뿐이면 보조 엔진은 그 방어를 둔 뒤부터 읽습니다. 집중 탐색이 승패를 내고 끝나거나 연속 세 깊이에서 승자와 첫 수가 같으면 결과를 받아 대응 수순을 저장합니다. 메모리와 배터리를 더 사용하므로 분석 설정에서 끌 수 있습니다.</p><p>목표 지정을 누르고 더 진행한 뒤 역분석을 누르면 선택한 경로를 뒤에서부터 분석합니다. 대응 채우기는 주요 방어 후보를 최대 5개씩 비교합니다. 분석 중 다른 앱으로 이동하면 브라우저가 작업을 멈출 수 있습니다.</p><h3>랩피 DB</h3><p>DB 열기에서 .sdb 또는 정렬된 Yixin 형식의 .db 파일을 선택합니다. 변환이 끝나면 .sdb로 저장할 수 있습니다. 보라색 후보는 DB 기록입니다. DB 수순 보기에서 원하시는 경우에만 기보에 추가합니다. 탭을 다시 열면 DB도 다시 선택해 주세요.</p><h3>평가 읽기</h3><p>점수를 누르면 평가값과 추정 승률을 전환합니다. 더 깊게 읽은 다음 국면의 평가는 한 수 전으로 돌아가면 그 자리에 반영됩니다. 흑과 백 관점이 바뀌면 76%는 24%가 됩니다. 그 수를 두는 쪽이 이기면 W, 지면 L입니다. 숫자는 표시한 수를 포함합니다. 예전 렌주에딧 파일에 직접 적혀 있는 B와 W는 원문 그대로 유지합니다. 이전은 후보별 마지막 평가이며 다음 국면은 그 수를 둔 뒤의 판정을 현재 차례에 맞게 환산한 값입니다. 빈 원은 평가가 없는 기보 분기입니다. 한 가지 방어가 지더라도 다른 방어가 남아 있으면 전체 패배로 판정하지 않습니다. B는 흑승, W는 백승입니다. 판 위 숫자는 그 수를 포함합니다. M은 랩피가 탐색한 승패와 남은 수의 추정치입니다. 출력 수순은 더 짧을 수 있습니다. VCT 검사는 Quintet이 찾은 공격과 주요 대응을 별도 확인합니다. 미확정은 승리가 없다는 뜻이 아닙니다. 패스나 모든 합법 방어를 망라하는 수학적 증명은 제공하지 않습니다.</p><h3>저장</h3><p>자동 저장은 이 브라우저에서만 유지됩니다. 기보함 전체 백업으로 파일을 정기적으로 보관하세요. 다른 사람과 공유할 때는 기보와 메모를 먼저 확인하세요.</p><p>수담 5.1.2 · Rapfi 0.45.3 (GPL v3) · Quintet 수담 개선판 · rif_rays1 + strict-three (MIT, © 2020 Renju Note) · Rapfi Networks (CC0)</p><a href="Sudam-5.1.2-source.zip">소스와 라이선스 다운로드</a><a href="privacy.html">개인정보 처리 안내</a>')
+ dialog('연구판 사용법','<h3>기보 편집</h3><p>빈 곳을 눌러 흑백을 번갈아 둡니다. 기존 돌이나 수순을 누르면 해당 시점으로 이동합니다. 앞에서 다른 수를 두면 원래 갈래가 남습니다. 좌우 방향키는 한 수, 위아래는 분기 사이를 이동합니다.</p><p>자리 표시를 고른 뒤 판을 누르면 글자만 기록합니다. 휴지통 버튼은 현재 수부터 이어지는 갈래를 지웁니다. 기보함에서는 기보 전체를 휴지통에 옮기거나 복구할 수 있습니다.</p><h3>자동 연구</h3><p>Quintet으로 검증한 공격과 대응은 W와 L로 저장됩니다. W는 그 수를 두는 쪽의 승리, L은 패배입니다. 거리가 확인되지 않은 수에는 숫자를 붙이지 않습니다. 같은 기기에서 저장한 검증 결과는 다시 사용할 수 있습니다.</p><p>상대의 오목이나 열린 사를 막아야 하는 국면에서는 가능한 반격도 확인합니다. 예를 들어 방어 5/5 확인은 남은 다섯 수가 모두 패배로 평가됐다는 뜻입니다.</p><p>자동 연구는 다음 후보를 스스로 따라가서 읽고, 앞 국면으로 돌아와 다른 대응을 조사합니다. 방어가 여러 갈래로 나뉘면 각각 깊이 읽고 앞 국면으로 돌아가 재검토합니다. 두 곳 이상에서 통했던 공격은 새 방어에도 직접 놓아 봅니다.</p><p> 흑 응수 12곳 검토 · 3곳에서 백승 표시는 이번 연구에서 살핀 흑의 응수 중 세 곳에 백이 이기는 수가 나왔다는 뜻입니다. 남은 응수와 전체 승패는 따로 확인합니다. 멈춘 뒤에는 기보에서 흑 응수를 하나씩 눌러 보세요. 수순이 달라도 같은 돌 배치라면 이미 들인 탐색량을 합산합니다. 장시간 풀리지 않으면 처음의 다른 후보도 비교합니다. 주요 수순은 기보에 남습니다.</p><p>집중 탐색을 병행하면 랩피가 시작 국면도 따로 읽습니다. 첫 후보들을 직접 확인한 뒤 순위를 갱신합니다. 평가가 비슷하면 사를 만드는 수와 응수를 깊게 확인한 수를 우선합니다. 바로 막아야 할 곳이 하나뿐이면 보조 엔진은 그 방어를 둔 뒤부터 읽습니다. 집중 탐색이 승패를 내고 끝나거나 연속 세 깊이에서 승자와 첫 수가 같으면 결과를 받아 대응 수순을 저장합니다. 메모리와 배터리를 더 사용하므로 분석 설정에서 끌 수 있습니다.</p><p>목표 지정을 누르고 더 진행한 뒤 역분석을 누르면 선택한 경로를 뒤에서부터 분석합니다. 대응 채우기는 주요 방어 후보를 최대 5개씩 비교합니다. 분석 중 다른 앱으로 이동하면 브라우저가 작업을 멈출 수 있습니다.</p><h3>랩피 DB</h3><p>DB 열기에서 .sdb 또는 정렬된 Yixin 형식의 .db 파일을 선택합니다. 변환이 끝나면 .sdb로 저장할 수 있습니다. 보라색 후보는 DB 기록입니다. DB 수순 보기에서 원하시는 경우에만 기보에 추가합니다. 탭을 다시 열면 DB도 다시 선택해 주세요.</p><h3>평가 읽기</h3><p>점수를 누르면 평가값과 추정 승률을 전환합니다. 더 깊게 읽은 다음 국면의 평가는 한 수 전으로 돌아가면 그 자리에 반영됩니다. 흑과 백 관점이 바뀌면 76%는 24%가 됩니다. 그 수를 두는 쪽이 이기면 W, 지면 L입니다. 숫자는 표시한 수를 포함합니다. 예전 렌주에딧 파일에 직접 적혀 있는 B와 W는 원문 그대로 유지합니다. 이전은 후보별 마지막 평가이며 다음 국면은 그 수를 둔 뒤의 판정을 현재 차례에 맞게 환산한 값입니다. 빈 원은 평가가 없는 기보 분기입니다. 한 가지 방어가 지더라도 다른 방어가 남아 있으면 전체 패배로 판정하지 않습니다. B는 흑승, W는 백승입니다. 판 위 숫자는 그 수를 포함합니다. M은 랩피가 탐색한 승패와 남은 수의 추정치입니다. 출력 수순은 더 짧을 수 있습니다. VCT 검사는 Quintet이 찾은 공격과 주요 대응을 별도 확인합니다. 미확정은 승리가 없다는 뜻이 아닙니다. 패스나 모든 합법 방어를 망라하는 수학적 증명은 제공하지 않습니다.</p><h3>저장</h3><p>자동 저장은 이 브라우저에서만 유지됩니다. 기보함 전체 백업으로 파일을 정기적으로 보관하세요. 다른 사람과 공유할 때는 기보와 메모를 먼저 확인하세요.</p><p>수담 5.2.0 · Rapfi 0.45.3 (GPL v3) · Quintet 수담 개선판 · rif_rays1 + strict-three (MIT, © 2020 Renju Note) · Rapfi Networks (CC0)</p><a href="Sudam-5.2.0-source.zip">소스와 라이선스 다운로드</a><a href="privacy.html">개인정보 처리 안내</a>')
 };
 
 // Read-only reference. DB records never become engine evaluations.
