@@ -1,8 +1,18 @@
-# 수담 4.1 · 렌주 웹앱
+# 수담 4.2 · 렌주 웹앱
 
-[웹에서 대국하기](https://khflower.github.io/sudam/) · [전체 소스 다운로드](https://khflower.github.io/sudam/Sudam-4.1-source.zip)
+[웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://khflower.github.io/sudam/Sudam-4.2-source.zip)
 
 수담은 15×15 렌주 오목 앱입니다. 1~23단계는 자체 Rust 엔진을 사용합니다. 기본 난이도는 15단계입니다. 별도 옵션인 랩피와 모든 단계의 힌트에는 Rapfi 0.45.2를 사용합니다. 브라우저의 Web Worker가 기기 안에서 계산합니다. 모듈과 모델 파일은 처음 사용할 때 내려받습니다.
+
+## 연구판
+
+상단의 **연구판**에서 현재 판의 수순을 복사하거나 마지막에 본 연구 기보를 엽니다. 수순을 거슬러 올라가 다른 위치를 누르면 기존 분기에 새 갈래가 생깁니다. 자리 표시와 국면별 메모, 폴더, 즐겨찾기, 이전 버전과 휴지통을 지원합니다. 좌표 입력에는 공백 없는 수순 또는 렌주노트 주소를 쓸 수 있습니다.
+
+- 무한 분석은 한 국면에서 시간 제한을 해제합니다. 최대 탐색 깊이 또는 종국에 도달하거나 사용자가 멈추면 종료합니다. 판에 다른 수를 두면 새 자리에서 분석을 다시 시작합니다. 분석 설정에서 후보 수, 해시 메모리, 점수 기준을 바꿀 수 있습니다.
+- 자동 연구는 랩피의 추천 수순을 따라 서로 다른 국면을 분석합니다. 결과를 엔진의 작업용 데이터베이스에서 다시 사용하고, 방어와 대안 후보를 비교하면서 목표 국면을 재평가합니다. 개별 방문에는 탐색 시간을 배분합니다. 목표 지정 후 직접 수를 더 둔 뒤 역분석을 실행해도 됩니다. 분석을 멈추면 작업용 메모리는 해제되고 기보에 추가한 분기와 평가가 남습니다.
+- M은 엔진의 승패 표시이며 예상 수순은 도중에 끝날 수 있습니다. 대응 채우기는 주요 방어 후보를 최대 다섯 개씩 살핍니다. VCT 검사는 Quintet의 탐색과 트리 확인을 거쳐 수순을 저장합니다. 탐색량과 트리 전개에 상한이 있으며 패스나 모든 방어를 포함한 완전한 증명은 보장하지 않습니다.
+- 기보는 이 브라우저의 IndexedDB에 자동 저장됩니다. 수담 파일은 버전이 있는 JSON으로 구성되며 지원하는 브라우저에서는 gzip으로 압축합니다. 렌주에딧 호환 파일은 SeqTree 형식이며 수순, 메모, 표시와 현재 위치를 담습니다. AI 평가를 포함하려면 수담 파일로 백업하세요. 파일당 최대 64 MiB, 최대 30만 개의 노드를 지원합니다. 휴지통을 제외한 전체 기보 백업도 가능합니다.
+- Google Drive 연결은 선택 사항이며 현재 테스트 계정에 한해 동작합니다. 별도 웹 서버 없이 Google Identity Services와 Drive API를 사용합니다. 자동 백업은 사용자가 켠 탭과 기보에서 연결이 유효한 동안 동작합니다. 다른 배포 도메인에서는 source/study/drive.js의 웹 클라이언트 ID와 Google 승인 원본을 직접 설정하세요. 비밀 키를 브라우저에 넣지 마세요. [개인정보 처리](https://khflower.github.io/sudam/privacy.html)
 
 ## 타라구찌 10
 
@@ -24,6 +34,8 @@ source/apex와 source/plus에 상위 엔진과 테스트가 들어 있습니다.
 - [Rapfi Networks](https://github.com/dotb1ue/rapfi-networks/tree/7eeb19b55219a48138756293f92211a1539bab4d)의 신경망 및 패턴 가중치는 CC0 1.0입니다. CC0.txt와 vendor/Networks/LICENSE를 참고하세요.
 - 2026-12-27 변경 사항은 렌주 전용 모델 선별, 좌표 변환 해제, 해시 테이블 16MiB 설정, WebAssembly 단일 스레드 빌드와 Closure 옵션 변경입니다. Rapfi의 탐색 알고리즘은 수정하지 않았습니다.
 
+- [Quintet](https://github.com/renju-note/quintet/tree/a83c467482c643f7940c53dac08c4f77f9a4a148) © 2020 Renju Note, MIT. 수담은 기존 wasm-bindgen 인터페이스 대신 전용 WebAssembly 진입점과 트리 전개 코드를 추가했습니다. 소스와 저작권 표시는 vendor/Quintet, 의존성 라이선스는 하위 licenses 폴더에 있습니다. 이 모듈은 Rust 1.91.1로 빌드했습니다.
+
 ## 웹 빌드
 
 소스 ZIP을 풀고 최상위 폴더에서 실행하세요. Linux, Python 3, Rust 1.101.0, CMake 3.31.6, Make, Emscripten 7.0.5 환경에서 만들었습니다. emsdk_env.sh를 먼저 활성화하세요.
@@ -33,6 +45,8 @@ rustup target add wasm32-unknown-unknown
 bash source/build.sh
 bash source/build-extra.sh
 bash rapfi-build.sh
+CARGO_TARGET_DIR="$PWD/target" RUSTFLAGS="-C link-arg=-zstack-size=4194304" cargo build --manifest-path vendor/Quintet/Cargo.toml --release --locked --lib --target wasm32-unknown-unknown
+cp target/wasm32-unknown-unknown/release/quintet.wasm source/quintet.wasm
 python3 source/package.py
 python3 -m http.server 8080 --directory pages
 ```
