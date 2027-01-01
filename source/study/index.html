@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>수담 · 연구판</title><meta name="theme-color" content="#17483e"><meta name="referrer" content="strict-origin-when-cross-origin">__ICON__
+<style>__CSS__</style></head>
+<body>
+<header inert><nav class="wrap">
+ <a href="./" class="brand" title="대국으로 돌아가기">__LOGO__<b>수담</b></a>
+ <div class="tabs"><a href="./">대국</a><strong aria-current="page">연구판</strong></div>
+ <div class="actions">
+ <button id="library" data-i="books">기보함</button>
+
+ <button id="files" data-i="file">파일</button>
+ <button id="help" class="plain" aria-label="도움말" data-i="help"></button>
+ </div>
+</nav></header>
+<main class="wrap" inert>
+ <div class="titlebar">
+  <button id="fav" class="plain" data-i="star" aria-label="즐겨찾기"></button>
+  <input id="title" aria-label="기보 제목" maxlength="90" placeholder="기보 제목">
+  <button class="plain" id="folder" data-i="folder"><span>폴더</span></button>
+  <button id="backupCue" class="plain" data-i="save" hidden>백업 권장</button><span id="save" role="status">불러오는 중</span>
+  <button id="new" data-i="plus">새 기보</button>
+ </div>
+ <section id="recover" class="panel" hidden role="alert"><strong>기기에 저장되지 않은 변경 사항이 있습니다.</strong><button id="rescueCopy">복구 사본 저장</button><button id="rescueFile">파일 다운로드</button></section>
+ <div class="layout">
+  <section class="left">
+   <div class="mat"><canvas id="board" width="1400" height="1400" aria-label="15줄 렌주 연구판" tabindex="0"></canvas></div>
+   <div id="transport" class="panel">
+    <button class="plain" id="first" data-i="first" aria-label="처음" title="처음"></button>
+    <button class="plain" id="jump" data-i="fork" aria-label="이전 분기" title="이전 분기"></button>
+    <button id="prev" data-i="left" aria-label="한 수 뒤로"></button><strong id="number">0수</strong>
+    <button id="next" data-i="right" aria-label="한 수 앞으로"></button>
+    <button class="plain" id="end" data-i="end" aria-label="다음 분기 또는 끝" title="다음 분기 또는 끝"></button>
+    <button class="plain" id="remove" data-i="trash" aria-label="분기 삭제" title="분기 삭제"></button>
+   </div>
+   <div class="row tools">
+     <button id="mark" data-i="tag" aria-pressed="false">자리 표시</button><button id="seq" data-i="paste">수순</button>
+     <label><input type="checkbox" id="nums" checked>수 번호</label>
+     <label><input type="checkbox" id="bans" checked>금수</label>
+     <label><input type="checkbox" id="evals" checked>평가</label>
+   </div>
+  </section>
+  <aside>
+   <section id="dbProgress" class="panel pad" hidden>
+    <div class="row"><b id="dbState" role="status"></b><button type="button" id="dbCancel" class="plain">취소</button></div>
+    <progress id="dbMeter" max="1"></progress>
+   </section>
+   <section id="dbDisplay" class="panel pad" hidden>
+    <div class="row dbHead"><button id="dbManage" data-i="database" class="plain">랩피 DB</button><strong id="dbEval"></strong><label><input type="checkbox" id="dbToggle">판에 표시</label></div>
+    <small id="dbInfo"></small><p id="dbDetails" hidden></p>
+    <div id="dbMoves"></div>
+    <div class="row dbFoot"><span id="dbCount"></span><button class="plain" id="dbExpand" hidden></button><button id="dbFollow" class="plain" hidden>DB 수순 보기</button><button id="dbDownload" hidden>.sdb 저장</button></div>
+   </section>
+   <section class="panel analyze">
+    <div class="banner">
+     <div class="row"><span class="turn"><i id="disc"></i><b id="side">흑 차례</b></span><button id="openDB" data-i="database"><span id="dbButtonText">DB 열기</span></button><button id="prefs" data-i="tune" class="plain" aria-label="분석 설정">랩피</button><button class="plain" id="fold" aria-label="분석 접기" aria-expanded="true" title="분석 접기"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button></div>
+     <div class="row score"><button id="score" title="평가값과 추정 승률 전환">분석 대기</button><span id="work"></span></div>
+     <div id="bar"><b></b></div>
+     <div class="row detail"><span id="stage">현재 국면에서 분석을 시작하세요</span><span id="clock"></span></div>
+     <div class="row detail" id="runtime" hidden><span id="cpuCount"></span><span id="nps"></span></div>
+     <div id="defences" class="detail" hidden></div>
+     <div id="priorResult" class="detail" hidden></div>
+    </div>
+    <div class="pad engineBody">
+     <button class="primary" id="auto" data-i="auto">자동 연구</button>
+     <button id="stop" hidden data-i="stop">분석 멈추기</button>
+     <div id="analysisMore">
+     <div id="descent" hidden></div>
+     <div id="progressRow" hidden><div class="row"><span id="covered"></span><span id="pending"></span></div><div class="bar"><i id="coverFill"></i></div></div>
+     <div id="missed" hidden><div><b id="missingCount"></b><span id="missingNames"></span></div><button id="scanMissing" type="button">남은 수 평가</button></div>
+     <div id="results" aria-label="평가한 후보 전체"></div>
+     <div id="trialHint" class="detail" hidden>W?와 L?는 탐색 중 나온 잠정 결과입니다.</div>
+     <p id="legend" hidden><b>W 승리</b><b>L 패배</b>이 수를 두는 쪽 기준입니다.</p>
+     <div class="row sub" id="analysisActions"><button id="line" data-i="save">수순 저장</button><button id="replies">대응 채우기</button><button id="vct">VCT 검사</button></div>
+     <div id="targetRow" class="row"><button id="pin" data-i="pin">목표 지정</button><button id="reverse" disabled>역분석</button><button data-i="history" id="history">연구 기록</button></div></div>
+    </div>
+   </section>
+   <section class="panel pad notes">
+    <div class="row"><h2>수순</h2><span id="source"></span><button id="copy" class="plain" data-i="copy">복사</button></div>
+    <div id="trail" class="chips"></div>
+    <div class="row"><h2>다음 수 <small id="count"></small></h2><span id="origin"></span><button class="plain" id="treeJump">분기 지도 ↓</button></div>
+    <div id="branches" class="chips"></div>
+    <div class="row"><label for="memo" id="memoLabel">국면 메모</label><button id="duplicate" class="plain" data-i="copy">사본 만들기</button></div>
+    <textarea id="memo" placeholder="이 자리의 노림수나 대응을 기록하세요." rows="3" maxlength="1000000"></textarea>
+   </section>
+  </aside>
+  <section class="panel treePanel" aria-label="분기 지도">
+   <div class="row treeTitle"><svg viewBox="0 0 24 24"><path d="M6 7v10m0-4c0-4 12 0 12-6"/><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/></svg><h2>분기 지도</h2><span id="treeCount"></span><button id="forkBack" class="plain" aria-label="앞 분기로 이동">앞 분기</button></div>
+   <div id="treeFilters" hidden><button data-mode="all">전체</button><button data-mode="known">승패 표시</button><button data-mode="open">미확정</button></div>
+   <div id="treeScroll"></div><button class="plain" id="boardJump">판으로 돌아가기 ↑</button>
+  </section>
+ </div>
+ <footer><span>수담 5.3.5 · 렌주룰 15 × 15</span><a href="privacy.html">개인정보 처리</a><button class="plain" id="about">사용법 · 라이선스</button></footer>
+</main>
+<div id="toast" hidden role="status"></div>
+<dialog id="modal"><div class="row modalTop"><h2 id="heading"></h2><button id="close" data-i="close" class="plain" aria-label="닫기"></button></div><div id="body"></div></dialog>
+<input type="file" multiple id="upload" hidden>
+<input id="dbFile" type="file" accept=".sdb,.db" hidden>
+<script>__JS__</script></body></html>
