@@ -1,10 +1,13 @@
-# 수담 5.1.1 · 렌주 웹앱
+# 수담 5.1.2 · 렌주 웹앱
 
-[웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://khflower.github.io/sudam/Sudam-5.1.1-source.zip)
+[웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://khflower.github.io/sudam/Sudam-5.1.2-source.zip)
 
-수담은 15×15 렌주 오목 앱입니다. 1~23단계는 자체 Rust 엔진을 사용합니다. 기본 난이도는 15단계입니다. 별도 옵션인 랩피와 모든 단계의 힌트에는 Rapfi 0.45.2를 사용합니다. 브라우저의 Web Worker가 기기 안에서 계산합니다. 모듈과 모델 파일은 처음 사용할 때 내려받습니다.
+수담은 15×15 렌주 오목 앱입니다. 1~23단계는 자체 Rust 엔진을 사용합니다. 기본 난이도는 15단계입니다. 별도 옵션인 랩피와 모든 단계의 힌트에는 Rapfi 0.45.3를 사용합니다. 브라우저의 Web Worker가 기기 안에서 계산합니다. 모듈과 모델 파일은 처음 사용할 때 내려받습니다.
 
-## 연구판 5.1.1
+## 연구판 5.1.2
+
+- 대국, 힌트 및 연구판에 Rapfi 0.45.3 개발 소스를 적용했습니다. 흑의 유일한 방어점이 금수일 때 엔진이 대신 내놓는 수도 합법인지 검사합니다. 렌주 가중치와 수담의 금수 판정기는 그대로 유지했습니다.
+- Relaxed SIMD를 지원하는 연구판에서는 신경망 계산을 줄이고 같은 국면의 후보 점수를 재사용합니다. 스레드 설정과 기존 기보는 이어집니다. 엔진 파일은 버전별로 구분해 이전에 열린 탭에서도 엔진과 실행 코드의 버전이 맞도록 했습니다.
 
 - 분석 설정은 선택 즉시 저장됩니다. 닫기나 뒤로 가기를 눌러도 직접 고른 CPU 스레드 수가 유지됩니다. 진행 중인 분석을 계속 보려면 그대로 두세요. 변경한 스레드 수는 다음 분석에 적용됩니다.
 
@@ -104,9 +107,10 @@ source/apex와 source/plus에 상위 엔진과 테스트가 들어 있습니다.
 
 수담 기여자 © 2026. 이 웹 배포판은 GNU GPL 버전 3에 따라 수정 및 재배포할 수 있습니다. 어떠한 보증도 제공되지 않습니다. LICENSE.txt에 전문이 들어 있습니다. 외부 라이브러리 및 자료의 저작권과 원 라이선스는 각 파일에 유지됩니다.
 
-- Rapfi © Rapfi developers. [사용한 버전](https://github.com/dotb1ue/rapfi/tree/79f5d56a0ca76c46571ffe7be47328cb5371db19)과 기여자 목록 AUTHORS.txt를 참고하세요.
+- Rapfi © Rapfi developers. [사용한 버전](https://github.com/dotb1ue/rapfi/tree/3e4856ad2b1cc0db83ebcff4e0c29fe971b232f8)과 기여자 목록 AUTHORS.txt를 참고하세요.
 - [Rapfi Networks](https://github.com/dotb1ue/rapfi-networks/tree/7eeb19b55219a48138756293f92211a1539bab4d)의 신경망 및 패턴 가중치는 CC0 1.0입니다. CC0.txt와 vendor/Networks/LICENSE를 참고하세요.
 - 2027-01-01 연구판은 Emscripten의 pthreads 및 Relaxed SIMD 지원에 따라 빌드를 선택합니다. 동일한 렌주 가중치 파일을 사용합니다.
+- 2027-01-01 수담의 추가 변경은 vendor/Rapfi/eval/mixcommon.h의 정수 합성곱, eval/mix9svqnnue.cpp의 후보 점수 저장, game/board.h의 국면 확인, CMakeLists.txt의 웹 빌드 설정입니다. 새 계산은 곱셈의 반올림을 보정해 기존 정수 결과를 보존합니다. 후보 점수는 같은 평가기와 색 안에서 15줄 전체와 계산된 후보를 확인한 다음 사용합니다.
 - 2026-12-27 변경 사항은 렌주 전용 모델 선별, 좌표 변환 해제, 해시 테이블 16MiB 설정, WebAssembly 단일 스레드 빌드와 Closure 옵션 변경입니다. Rapfi의 탐색 알고리즘은 수정하지 않았습니다.
 
 - [Quintet](https://github.com/renju-note/quintet/tree/a83c467482c643f7940c53dac08c4f77f9a4a148) © 2020 Renju Note, MIT. 수담은 기존 wasm-bindgen 인터페이스 대신 전용 WebAssembly 진입점과 트리 전개 코드를 추가했습니다. 소스와 저작권 표시는 vendor/Quintet, 의존성 라이선스는 하위 licenses 폴더에 있습니다. 이 모듈은 Rust 1.91.1로 빌드했습니다.
