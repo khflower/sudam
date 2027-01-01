@@ -1,4 +1,4 @@
-"""Build Sudam 5.3.6, packaging the new engines as sections sharing the old model."""
+"""Build Sudam 5.3.7, packaging the new engines as sections sharing the old model."""
 import json,hashlib,base64,zipfile,struct,shutil
 from pathlib import Path
 d=Path(__file__).resolve().parent
@@ -50,7 +50,7 @@ src+=[p.relative_to(out).as_posix() for p in sorted((out/'vendor').rglob('*')) i
 from studybuild import create_study
 create_study(read,write,code,game)
 src+=['source/studybuild.py']+['source/study/'+f.name for f in sorted((d/'study').glob('*')) if f.is_file() and f.suffix in ['.html','.js','.css']]
-archive='Sudam-5.3.6-source.zip'
+archive='Sudam-5.3.7-source.zip'
 with zipfile.ZipFile(site/archive,'w',zipfile.ZIP_DEFLATED,compresslevel=2)as z:
  for f in src:z.write(out/f,f)
 print('level count',n,'modules',modules,'base',digest(classic),'html',digest(page.encode()))

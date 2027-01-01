@@ -71,7 +71,11 @@ async function threaded(url){
      const timer=setTimeout(fail,26000);
      host.onerror=e=>{e.preventDefault();fail()};
      host.onmessage=({data})=>{if(data.ready){clearTimeout(timer);resolve()}else fail()};
-     host.postMessage({buffer})
+     if(mode==='single'&&typeof MessageChannel==='function'){
+       const ch=new MessageChannel();
+       host.postMessage({buffer,redirect:ch.port1},[ch.port1]);
+       postMessage({type:'canRedirect',port:ch.port2},[ch.port2])
+     }else host.postMessage({buffer})
    });
    return {sendCommand(s){
       queue.push(s);
@@ -171,7 +175,7 @@ function rememberProof(board,loss,pv){
  const entry=certified.put(board,loss,pv);
  if(!entry)return;
  const key=VctProof.key(board);
- if(!registered.has(key)&&queue.size<1800)queue.set(key,entry)
+ if(registered.size<2048&&!registered.has(key)&&queue.size<1800)queue.set(key,entry)
 }
 // Probe the attacker's turn along a promising PV, shallowest first.
 // The PV is only a route to the candidate. Quintet reconstructs a new
@@ -193,15 +197,36 @@ function proveOnLine(path,v){
 function evidence(){
  if(mode==='auto')say('evidence',{proofHits:localHits,proofNodes:certified.size,proofImports:imports,proofMs:Math.round(proofMs)})
 }
+function packStudyProofs(entries,send){
+ // W and L denote the last player in the Rapfi protocol.
+ const pair=n=>String.fromCharCode(97+Math.floor(n/15),97+n%15);
+ let text='',prev=[],n=0;
+ const flush=()=>{
+   if(n)send('SUDAMVCT '+text);
+   text='';prev=[];n=0
+ };
+ for(const {board,loss} of entries){
+   if(board.length<1||board.length>=225)continue;
+   let k=0;
+   while(k<prev.length&&k<board.length&&prev[k]===board[k])k++;
+   if(n>=96||text.length+5+2*(board.length-k)>8192){flush();k=0}
+   text+=(loss?'W':'L')+pair(k)+pair(board.length-k);
+   for(let i=k;i<board.length;i++)text+=pair(board[i]);
+   prev=board;n++
+ }
+ flush()
+}
 function seedProofs(){
  if(!hasDB||!queue.size)return;
- // Rapfi's database labels describe the player who made the last move.
- // Its database mate constants encode a known outcome, not an exact length.
- for(const [id,{board,loss}]of [...queue].sort((a,b)=>a[1].board.length-b[1].board.length)){
-    if(registered.size>=2048)break;
-    send('YXEDITTVDDATABASE 7 '+(loss?'87 -29500':'76 29500')+' 0 '+board.map(coord).join(' ')+' DONE');
-    registered.add(id);imports++
- }
+ // Keep the previous depth order and import capacity. The grouped
+ // encoding is available only in the threaded Relaxed SIMD engine.
+ const room=2048-registered.size;
+ const pending=room>0?[...queue].filter(([,entry])=>entry.board.length<225)
+   .sort((a,b)=>a[1].board.length-b[1].board.length).slice(0,room):[];
+ if(mtHost&&hardware==='Relaxed SIMD')packStudyProofs(pending.map(x=>x[1]),send);
+ else for(const [, {board,loss}]of pending)
+   send('YXEDITTVDDATABASE 7 '+(loss?'87 -29500':'76 29500')+' 0 '+board.map(coord).join(' ')+' DONE');
+ for(const [id]of pending){registered.add(id);imports++}
  queue.clear();evidence()
 }
 function cachedResult(path,entry,announce=true){
@@ -274,6 +299,34 @@ function alternatives(v){return [v,...v.alts].filter(x=>x.pv?.length)}
 // Candidate ordering only. A win in three requires four stones in a
 // five-cell segment after the attack. Collect pairs of empty points in
 // every such segment before the move. Do not infer legality from shape.
+// A validated continuation must end at the expected distance and winner.
+function lastTactic(pos,rules,winner,n){
+ if(!Q||n<4||n>28)return;
+ let head=[];
+ if(1+pos.length%2!==winner){
+   const shape=responseSets.analyse(pos,rules);
+   if(shape?.remaining.length!==1||!shape.excluded.every(v=>v.length===2))return;
+   head.push(shape.remaining[0]);pos=pos.concat(head);n--
+ }
+ new Uint8Array(Q.memory.buffer,Q.input(),225).set(pos);
+ const flag=Q.check(pos.length,Math.min(30,n+1),3600);
+ if(flag!==2&&flag!==3)return;
+ const buf=new Uint8Array(Q.memory.buffer,Q.output(),Q.length());
+ let checked=0;
+ for(let i=0;i<buf.length&&checked<4;){
+   const size=buf[i++];
+   if(!size||size+i>buf.length)return;
+   const candidate=[...buf.slice(i,i+size)];i+=size;
+   const trail=VctProof.checkedLine(rules,pos,candidate);
+   if(!trail||trail.length>n||n-trail.length>3)continue;
+   checked++;
+   if(trail.length===n)return head.concat(trail);
+   if(n-trail.length===2){
+     const pair=lastReply(responseSets.analyse(pos.concat(trail),rules));
+     if(pair)return head.concat(trail,pair)
+   }
+ }
+}
 function shortAttacks(board){
  const color=(board.length%2)+1;
  const cells=new Uint8Array(225);
@@ -358,7 +411,16 @@ function restoreMate(base,record,get,rules){
     const extended=pv.slice(0,i).concat(v.pv);
     if(replay(extended))pv=extended
  }
- if(n-pv.length===3){
+ if(n-pv.length>3){
+   for(let back=0;back<=Math.min(5,pv.length-1);back++){
+     const cut=pv.length-back,need=n-cut;
+     if(back>0&&!(need%2))continue;
+     const head=pv.slice(0,cut);
+     let tail;
+     try{tail=lastTactic(base.concat(head),rules,winner,need)}catch{break}
+     if(tail&&replay(head.concat(tail))){pv=head.concat(tail);break}
+   }
+ }else if(n-pv.length===3){
    const k=inThree(base.concat(pv),rules,winner);
    if(k)pv=pv.concat(k)
  }else if(n-pv.length===2){
@@ -373,12 +435,20 @@ function restoreMate(base,record,get,rules){
 }
 // Continue beyond a truncated mate PV. Stop at a real terminal or a position
 // where a new search no longer reports the same winner. Never manufacture a reply.
-function extendMate(at,record){
+function extendMate(at,record,checked=false){
  if(record.vct||!isMate(record.s))return;
  const winner=(base.length+at.length+Number(val(record.s)<0))%2;
  let path=at, v=record;
  while(path.length+base.length<225){
    if(!isMate(v.s)||(base.length+path.length+Number(val(v.s)<0))%2!==winner||!v.pv.length)return;
+   if(!checked){
+     const complete=restoreMate(base.concat(path),v,null,R);
+     if(complete){
+       say('sample',{path,value:complete,label:'승리 예시를 마지막 수까지 연결'});
+       return
+     }
+   }
+   checked=false;
    const next=path.concat(v.pv);
    if(prefix(next).length!==next.length||base.length+next.length===225)return;
    path=next;
@@ -598,7 +668,7 @@ async function research(q){
        say('sample',{path:[],value:restored,label:'저장한 승리 수순을 종국까지 연결'});
        root=restored
     }
-    extendMate([],root);
+    extendMate([],root,true);
     await expand(root);return true
  };
  // A previously pinned goal is allowed as an explicit manual starting line.

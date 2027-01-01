@@ -313,6 +313,80 @@ void queryDatabaseText(DBCommandContext &ctx, bool getPosition)
     }
 }
 
+#if defined(USE_WASM_SIMD_RELAXED) && defined(MULTI_THREADING)
+// Transient, internally verified Renju continuations only. A command holds
+// at most 96 positions. Each record carries its previous-mover label and
+// two base-15 lengths (common prefix and new suffix), then row/column pairs.
+// Validate the whole command before changing the board or writing any row.
+void importSudamLines(DBCommandContext &ctx)
+{
+    using namespace Database;
+    std::string text;
+    const auto fail = [] { ERRORL("Invalid study batch"); };
+    if (!(ctx.in >> text) || text.empty() || text.size() > 8192 ||
+        !ctx.board || ctx.board->size() != 15 || ctx.options.rule.rule != RENJU ||
+        !ctx.storage || DatabaseCfg.search.readonlyMode)
+        return fail();
+
+    struct Entry {
+        bool win;
+        int keep;
+        size_t first;
+        int count;
+    };
+    Entry entries[96];
+    int total = 0;
+    int length = 0;
+    int path[225] {};
+    bool used[225] {};
+    auto decode = [&](size_t i) {
+        const unsigned a = static_cast<unsigned char>(text[i]) - 'a';
+        const unsigned b = static_cast<unsigned char>(text[i + 1]) - 'a';
+        return a < 15 && b < 15 ? int(a * 15 + b) : -1;
+    };
+    for (size_t i = 0; i < text.size();) {
+        if (text.size() - i < 5 || total >= 96 || (text[i] != 'W' && text[i] != 'L'))
+            return fail();
+        const int keep = decode(i + 1);
+        const int add = decode(i + 3);
+        if (keep < 0 || keep > length || add < 0 || keep + add < 1 || keep + add >= 225 ||
+            text.size() - i - 5 < 2 * size_t(add))
+            return fail();
+        entries[total++] = {text[i] == 'W', keep, i + 5, add};
+        i += 5;
+        while (length > keep)
+            used[path[--length]] = false;
+        for (int j = 0; j < add; ++j, i += 2) {
+            const int m = decode(i);
+            if (m < 0 || used[m])
+                return fail();
+            path[length++] = m;
+            used[m] = true;
+        }
+    }
+
+    DBClient client(*ctx.storage, RECORD_MASK_LVDB);
+    Board &b = *ctx.board;
+    b.newGame(RENJU);
+    for (int t = 0; t < total; ++t) {
+        const auto &e = entries[t];
+        while (b.ply() > e.keep)
+            b.undo(RENJU);
+        for (int j = 0; j < e.count; ++j) {
+            const int cell = decode(e.first + 2 * j);
+            b.move(RENJU, Pos {cell % 15, cell / 15});
+        }
+        DBRecord record {};
+        record.label = e.win ? LABEL_WIN : LABEL_LOSE;
+        record.value = e.win ? -29500 : 29500;
+        record.setDepthBound(0, BOUND_EXACT);
+        client.save(b, RENJU, record, OverwriteRule::Always);
+    }
+    client.sync();
+    MESSAGEL("SUDAMVCT " << total);
+}
+#endif
+
 void editDatabaseTVD(DBCommandContext &ctx)
 {
     using namespace ::Database;

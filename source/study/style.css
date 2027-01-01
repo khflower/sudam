@@ -248,3 +248,5 @@ canvas{border-radius:16px;box-shadow:0 4px #b3793c,0 10px 24px #513b2015}
 #missingNames{display:block;margin-top:4px;line-height:1.4;font-variant-numeric:tabular-nums}
 #scanMissing{min-height:31px;padding:0 9px;font-size:12px;background:#fff;white-space:nowrap}
 #results{max-height:min(330px,43vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+
+#trialHint{color:#804017;background:#fff3de;border-radius:6px;padding:7px 9px;font-size:13px;line-height:1.5;margin-top:4px}

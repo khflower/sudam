@@ -37,6 +37,9 @@ if(globalThis.name!=='em-pthread'){
        // A deep iteration can take longer than the output watchdog.
        // Keep this separate from the published byte count.
        setInterval(()=>{if(active)Atomics.add(gate,1,1)},15000);
+       if(q.redirect)q.redirect.onmessage=()=>{
+         if(active&&!failed&&serial===1)moduleHost.sendCommand('STOP')
+       };
        postMessage({ready:true});return
      }
      if(q.settle){

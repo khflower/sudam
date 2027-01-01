@@ -77,6 +77,9 @@ void getDatabasePosition(DBCommandContext &ctx);
 void queryDatabaseAll(DBCommandContext &ctx, bool getPosition);
 void queryDatabaseOne(DBCommandContext &ctx, bool getPosition);
 void queryDatabaseText(DBCommandContext &ctx, bool getPosition);
+#if defined(USE_WASM_SIMD_RELAXED) && defined(MULTI_THREADING)
+void importSudamLines(DBCommandContext &ctx);
+#endif
 void editDatabaseTVD(DBCommandContext &ctx);
 void editDatabaseText(DBCommandContext &ctx);
 void editDatabaseBoardLabel(DBCommandContext &ctx);

@@ -926,6 +926,9 @@ bool runProtocol()
     else if (cmd == "YXQUERYDATABASEONE")  CheckBoardOK([] { auto ctx = dbCommandContext(); queryDatabaseOne(ctx, true); });
     else if (cmd == "YXQUERYDATABASETEXT") CheckBoardOK([] { auto ctx = dbCommandContext(); queryDatabaseText(ctx, true); });
     else if (cmd == "YXQUERYDATABASEALLT") CheckBoardOK([] { auto ctx = dbCommandContext(); queryDatabaseAll(ctx, true); queryDatabaseText(ctx, false); });
+#if defined(USE_WASM_SIMD_RELAXED) && defined(MULTI_THREADING)
+    else if (cmd == "SUDAMVCT")            CheckBoardOK([] { auto ctx = dbCommandContext(); importSudamLines(ctx); });
+#endif
     else if (cmd == "YXEDITTVDDATABASE")   CheckBoardOK([] { auto ctx = dbCommandContext(); editDatabaseTVD(ctx); });
     else if (cmd == "YXEDITTEXTDATABASE")  CheckBoardOK([] { auto ctx = dbCommandContext(); editDatabaseText(ctx); });
     else if (cmd == "YXEDITLABELDATABASE") CheckBoardOK([] { auto ctx = dbCommandContext(); editDatabaseBoardLabel(ctx); });

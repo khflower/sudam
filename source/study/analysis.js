@@ -128,11 +128,13 @@ function fromChild(id,checkReply=true){
  let c=row(id)[5];const m=row(id)[1];
  // A child with a known winning reply is refuted. Stop at that edge:
  // one refuted defence never establishes a forced loss at its parent.
- if(checkReply&&!mate(c)&&!c?.vct){
+ if(checkReply&&(!mate(c)||c.liveOnly)&&!c?.vct){
    for(const j of kids(id)){
      const leaf=row(j)[5];
      if(!(verifiedVct(leaf)&&leaf.vctLoss)&&(!mate(leaf)||!leaf.s.startsWith('-M')))continue;
-     const back=fromChild(j,false);if(back){c=back;break}
+     const back=fromChild(j,false);
+     if(back&&strengthOf(back)>strengthOf(c))c=back;
+     if(verifiedVct(c)&&!c.foreign)break
    }
  }
  if(!c||c.partial||!c.pv.length&&!verifiedVct(c)||c.pv.includes(m))return;
@@ -458,6 +460,7 @@ function hasFour(seq,m){
 // Never use a preview or a saved file as a search score.
 function refreshContenders(job,p,v){
  if(p.length>1)return;
+ if(!p.length&&v?.pv?.length&&!mate(v))job.leading=v.pv[0];
  const update=(m,s,d)=>{
    if(!Number.isFinite(s)||m==null)return;
    const prev=job.scores.get(m);
@@ -660,7 +663,9 @@ function run(mode,via=[]){
        // When the two searches agree on the same unproved leader for a
        // long time, give one close competitor a fresh, unrestricted reply
        // search. Reuse the existing worker slot, never add a third search.
+       let redirect=null,queued=null;
        function changeFocus(current){
+         if(queued!==null)return false;
          if(rounds||!job.ranked||job.complete||point!==null||!job.contenders?.length||
             current.n<1500000||mate(current)||Number(current.s)<250)return false;
          const lead=job.contenders[0],best=job.scores.get(lead).score;
@@ -677,8 +682,20 @@ function run(mode,via=[]){
            .sort((a,b)=>job.scores.get(b).depth-job.scores.get(a).depth)[0];
          const early=current.n<6000000;
          if(Number(current.s)>=1000||early&&forcing==null&&deep==null)return false;
-         const move=forcing??deep??choices[0];
+         const top=current.pv[0];
+         const agree=stable>=2&&top===job.leading&&choices.length>0&&
+              !job.refuted.has(top)&&job.scores.get(top)?.score>=best-45;
+         // Search the full defence after the agreed move. Only a loss for
+         // the opponent or a separately checked result may establish a win.
+         const move=forcing??(agree?top:deep??choices[0]);
          if(move==null||!verifyBase(job.base)||Verify.place(move)!==0)return false;
+         // Finish the first board before changing sides. The result can
+         // arrive while the redirection request is travelling to the host.
+         if(redirect){
+           try{
+             redirect.postMessage(1);queued=move;return false
+           }catch{redirect=null}
+         }
          const old=peer;
          let next;
          try{
@@ -697,10 +714,14 @@ function run(mode,via=[]){
        }
        let rounds=0;
        const visits=new Map();
+       let lastTop=null,stable=0;
        function continueFocus(){
          if(active!==job||job.complete||over||job.peer!==peer)return;
+         const chosen=queued;
+         queued=null;redirect?.close();redirect=null;
          let next=null;
-         if(point==null){
+         if(chosen!=null&&!job.refuted.has(chosen)&&verifyBase(job.base)&&Verify.place(chosen)===0)next=chosen;
+         else if(point==null){
             const leader=job.peek?.pv?.[0];
             const list=Array.from(new Set([leader,...job.contenders||[]]))
                .filter(m=>Number.isInteger(m)&&!job.refuted.has(m));
@@ -721,12 +742,19 @@ function run(mode,via=[]){
          const q=event.data;
          if(q.type==='hardware')job.restarting=false;
          if(hardwareInfo(job,q,'peer'))return;
+         if(q.type==='canRedirect'){redirect=q.port;return}
          if(q.type==='available'){continueFocus();return}
          if(q.type==='error'||q.type==='done'){retryFocus(q.reason);return}
          if(q.path?.length||job.complete||!['sample','live'].includes(q.type))return;
          const raw=q.value;
          if(!raw?.pv?.length)return;
-         if(point===null)job.peek=raw;
+         if(point===null){
+           if(!lastTop||raw.d!==lastTop.d||raw.pv[0]!==lastTop.pv[0]){
+             stable=lastTop&&raw.d>lastTop.d&&raw.pv[0]===lastTop.pv[0]?stable+1:1;
+             lastTop=raw
+           }
+           job.peek=raw
+         }
          if(point===null&&!mate(raw)&&(q.type==='sample'||raw.n>=1500000)&&changeFocus(raw))return;
          let v=raw;
          if(point!==null){
