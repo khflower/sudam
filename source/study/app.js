@@ -88,10 +88,16 @@ async function safeToSwitch(){
  return true
 }
 function setBook(next,make=false){
+ const repaired=next.recovery&&!next.v;
+ if(repaired)make=true;
  stopRun();proofMemory.clear();book=next;dirty=false;$('recover').hidden=true;$('save').classList.remove('bad');pinned=null;marker=null;phaseText='';
  indexTree();loadLocalProofs();if(!make)snapshot();remember('last',book.id);$('title').value=book.title;
  headers();refresh();if(make)persist(null);else text('save','기기에 저장됨');
- $('modal').close()
+ $('modal').close();
+ if(repaired){
+   const {restored,expected,previous}=next.recovery;
+   notice((previous?'이전 버전으로 복구':'복구 사본 열림')+' · '+restored.toLocaleString('ko-KR')+' / '+expected.toLocaleString('ko-KR')+'개 자리 · 원본 보존')
+ }
 }
 function headers(){
  $('fav').classList.toggle('on',book.fav);$('fav').setAttribute('aria-pressed',!!book.fav);

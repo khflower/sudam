@@ -1,10 +1,15 @@
-# 수담 5.3.5 · 렌주 웹앱
+# 수담 5.3.6 · 렌주 웹앱
 
-[웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://github.com/khflower/sudam/archive/refs/tags/source-5.3.5.zip)
+[웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://github.com/khflower/sudam/archive/refs/tags/source-5.3.6.zip)
 
 수담은 15×15 렌주 오목 앱입니다. 1~23단계는 자체 Rust 엔진을 사용합니다. 기본 난이도는 15단계입니다. 별도 옵션인 랩피와 모든 단계의 힌트에는 Rapfi 0.45.3를 사용합니다. 브라우저의 Web Worker가 기기 안에서 계산합니다. 모듈과 모델 파일은 처음 사용할 때 내려받습니다.
 
-## 연구판 5.3.5
+## 연구판 5.3.6
+
+- 목록의 자리 수와 저장된 조각 수가 다를 때 연결할 수 있는 분기를 복구 사본으로 엽니다. 원본을 덮어쓰지 않습니다. 복구 당시의 자리 수는 파일 메뉴에서 볼 수 있습니다.
+- 편집이 중단된 뒤 위치만 저장해도 앞서 추가한 자리와 기보 정보를 함께 기록합니다.
+
+### 5.3.5
 
 - 자동 연구와 기보 편집의 30만 자리 제한을 없앴습니다. 기존 기보에서 자동 연구를 다시 누르면 같은 기보에 분기를 계속 추가합니다.
 - 수담의 기보 백업과 불러오기, 렌주에딧 변환에서 고정된 자리 수와 64MB 제한을 제거했습니다. 기기 메모리와 브라우저 저장 공간이 허용하는 범위에서 동작합니다.

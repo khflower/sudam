@@ -35,7 +35,10 @@ async function bootStudy(){
  }
  if(localOK&&!open){
    const last=(await Store.list()).filter(m=>!m.trash),old=last.find(b=>b.id===get('last'))||last[0];
-   if(old)try{open=await Store.load(old.id)}catch(e){issue=e.message}
+   if(old)try{
+     const candidate=old.count===1&&!old.fav&&old.title==='새 연구'?await Store.interrupted(last):null;
+     open=await Store.load(candidate?.id||old.id)
+   }catch(e){issue=e.message}
  }
  setBook(open||Store.fresh(),!open?.v);
  document.querySelector('main').inert=false;document.querySelector('header').inert=false;document.body.dataset.ready='yes';
