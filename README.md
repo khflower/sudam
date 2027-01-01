@@ -1,10 +1,18 @@
-# 수담 5.2.0 · 렌주 웹앱
+# 수담 5.3.0 · 렌주 웹앱
 
 [웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://khflower.github.io/sudam/Sudam-5.2.0-source.zip)
 
 수담은 15×15 렌주 오목 앱입니다. 1~23단계는 자체 Rust 엔진을 사용합니다. 기본 난이도는 15단계입니다. 별도 옵션인 랩피와 모든 단계의 힌트에는 Rapfi 0.45.3를 사용합니다. 브라우저의 Web Worker가 기기 안에서 계산합니다. 모듈과 모델 파일은 처음 사용할 때 내려받습니다.
 
-## 연구판 5.2.1
+## 연구판 5.3.0
+
+- 자동 연구가 같은 돌 배치에 다시 도달하면 이번 분석에서 확인한 승패를 재사용합니다. 상대가 지는 국면으로 가는 수는 이기는 수입니다. 한 수가 막혔을 때는 다른 방어도 계속 살펴봅니다.
+- 상대의 즉시 승리와 열린 사를 막는 자리를 렌주 규칙으로 계산할 수 있으면, 남은 모든 방어의 결과가 확인된 뒤 앞 수에 패배를 표시합니다. 깊은 분기에서도 이 과정을 반복합니다. 이런 방식으로 결과를 얻은 국면은  역산으로 셉니다. 후보에 패배만 표시돼도 다른 방어가 남아 있으면 탐색을 이어 갑니다.
+- 전에 저장한 파일, 승률 추정치, 탐색 도중에 잠깐 보인 결과는 이번 탐색의 승패 판정에 쓰지 않습니다. 랩피의 승패 표시는 엔진의 탐색 결과입니다. 검증된 VCT 수순은 별도로 관리합니다.
+- 병행 분석은 한 번의 집중 탐색이 끝나도 결론이 없으면 보조 엔진이 다음 후보와 원래 국면을 이어서 읽습니다. 사용자가 정한 스레드 수 안에서 엔진과 탐색 메모리를 재사용합니다.
+- Relaxed SIMD에서 신경망 정수 연산을 최적화했습니다. 여러 스레드가 같은 국면을 읽으면 흑백 돌 배치와 요청한 후보를 대조해 같은 모델이 계산한 후보 점수를 공유합니다. 멀티스레드 빌드에는 수담에 포함된 오프닝에서 얻은 실행 통계를 컴파일에 사용했습니다. 렌주 가중치와 금수 규칙은 유지했습니다.
+
+### 5.2.1
 
 - 한 자리에서 나온 W/L은 이후에 받은 추정치보다 우선합니다. 후보를 다시 비교하거나 기보를 다시 열어도 이전 승패를 유지합니다. 엔진의 예상 수 길이는 새로 승패를 확인했을 때 갱신될 수 있습니다.
 - 현재 후보와 승패가 표시된 후보를 같은 목록에서 셉니다. 새로 분석한 위치 수는 따로 표시하며, 평가 목록은 스크롤해서 끝까지 볼 수 있습니다.
@@ -121,6 +129,7 @@ source/apex와 source/plus에 상위 엔진과 테스트가 들어 있습니다.
 
 - Rapfi © Rapfi developers. [사용한 버전](https://github.com/dotb1ue/rapfi/tree/3e4856ad2b1cc0db83ebcff4e0c29fe971b232f8)과 기여자 목록 AUTHORS.txt를 참고하세요.
 - [Rapfi Networks](https://github.com/dotb1ue/rapfi-networks/tree/7eeb19b55219a48138756293f92211a1539bab4d)의 신경망 및 패턴 가중치는 CC0 1.0입니다. CC0.txt와 vendor/Networks/LICENSE를 참고하세요.
+- 2027-01-02 수담이 수정한 Rapfi 파일은 eval/mix9svqnnue.cpp, CMakeLists.txt이며 빌드용 sudam-train.cpp와 rapfi-profile.cjs를 추가했습니다.
 - 2027-01-01 연구판은 Emscripten의 pthreads 및 Relaxed SIMD 지원에 따라 빌드를 선택합니다. 동일한 렌주 가중치 파일을 사용합니다.
 - 2027-01-01 수담의 추가 변경은 vendor/Rapfi/eval/mixcommon.h의 정수 합성곱, eval/mix9svqnnue.cpp의 후보 점수 저장, game/board.h의 국면 확인, CMakeLists.txt의 웹 빌드 설정입니다. 새 계산은 곱셈의 반올림을 보정해 기존 정수 결과를 보존합니다. 후보 점수는 같은 평가기와 색 안에서 15줄 전체와 계산된 후보를 확인한 다음 사용합니다.
 - 2026-12-27 변경 사항은 렌주 전용 모델 선별, 좌표 변환 해제, 해시 테이블 16MiB 설정, WebAssembly 단일 스레드 빌드와 Closure 옵션 변경입니다. Rapfi의 탐색 알고리즘은 수정하지 않았습니다.
@@ -129,7 +138,7 @@ source/apex와 source/plus에 상위 엔진과 테스트가 들어 있습니다.
 
 ## 웹 빌드
 
-소스 ZIP을 풀고 최상위 폴더에서 실행하세요. Linux, Python 3, Rust 1.101.0, CMake 3.31.6, Make, Emscripten 7.0.5 환경에서 만들었습니다. emsdk_env.sh를 먼저 활성화하세요.
+소스 ZIP을 풀고 최상위 폴더에서 실행하세요. Linux, Python 3, Rust 1.101.0, CMake 3.31.6, Make, Emscripten 7.0.5 환경에서 만들었습니다. emsdk_env.sh를 먼저 활성화하세요. 멀티스레드용 실행 통계는 emsdk에 포함된 Node.js와 llvm-profdata로 만듭니다. 이때 source/starts.json과 로컬 엔진만 사용합니다.
 
 ```sh
 rustup target add wasm32-unknown-unknown
