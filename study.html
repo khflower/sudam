@@ -44,6 +44,31 @@ dialog{border:0;border-radius:19px;padding:0;width:min(520px,94%);max-height:88d
 @media(max-width:420px){.actions button:not(#drive) svg,.tools button svg{display:none}.tabs>*{padding:0 7px}.tools{gap:6px}#body .pair button{padding:6px;font-size:13px}#targetRow svg{display:none}.sub button{gap:3px}}
 @media(max-width:360px){.tabs>*{padding:0 5px}.actions{gap:3px}.actions button{padding:4px 5px}nav{gap:5px}.brand{font-size:16px}.brand svg{width:21px}.tools button{padding:4px 6px}.tools{gap:4px}#new svg{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+#openDB{font-size:13px;color:#fff;min-height:24px;gap:5px;border:1px solid #ffffff50;border-radius:7px;background:#ffffff0b;line-height:1.2;padding:5px 8px;white-space:nowrap}
+#openDB:hover{background:#ffffff1a}
+#openDB svg,#dbManage svg{width:15px;height:15px}
+#dbDisplay,#dbProgress{background:#fcfaff;color:#442d6a;border-color:#ddd2eb;min-width:0;overflow:hidden;display:grid;gap:9px}
+#dbProgress progress{width:100%;height:9px;accent-color:#68439d}
+#dbProgress .row,.dbHead,.dbFoot{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#dbManage,#dbDisplay .plain{font-size:13px;font-weight:650;min-height:26px;background:none;color:#68439d;padding:0}
+#dbManage{margin-right:3px}
+#dbEval{font-size:16px;overflow-wrap:anywhere}
+.dbHead label{margin-left:auto;font-size:12px}
+#dbDisplay input{accent-color:#68439d}
+#dbInfo,#dbCount{color:#726581;font-size:12px;line-height:1.25;overflow-wrap:anywhere}
+#dbInfo{min-width:0;display:block}
+#dbDetails{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:13px;max-height:105px;overflow:auto}
+#dbMoves{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#dbMoves:empty,.dbFoot:not(:has(button:not([hidden]))) #dbCount:empty{display:none}
+#dbMoves.expanded{max-height:210px;overflow:auto}
+#dbMoves .dbChoice{font-size:13px;min-height:33px;padding:4px 1px;background:#fff;color:#54357c;border:1px solid #e4d9f1;border-radius:8px;white-space:nowrap}
+#dbMoves .dbChoice:hover{background:#f1ebfb;border-color:#aa8acb}
+#dbMoves .dbChoice:first-child{background:#694595;color:#fff;border-color:#694595}
+#dbDownload{font-size:12px;color:#54357c;padding:5px 8px;min-height:30px;border-color:#d7c8e7}
+#dbCount{margin-right:auto}
+#dbLine,#dbStatus{overflow-wrap:anywhere}
+@media(max-width:420px){#openDB{font-size:12px;padding:4px 6px}#openDB svg{display:none}.dbFoot{gap:7px}.dbHead label{font-size:11px}#dbEval{font-size:14px}}
 </style></head>
 <body>
 <header><nav class="wrap">
@@ -83,9 +108,19 @@ dialog{border:0;border-radius:19px;padding:0;width:min(520px,94%);max-height:88d
    </div>
   </section>
   <aside>
+   <section id="dbProgress" class="panel pad" hidden>
+    <div class="row"><b id="dbState" role="status"></b><button type="button" id="dbCancel" class="plain">취소</button></div>
+    <progress id="dbMeter" max="1"></progress>
+   </section>
+   <section id="dbDisplay" class="panel pad" hidden>
+    <div class="row dbHead"><button id="dbManage" data-i="database" class="plain">랩피 DB</button><strong id="dbEval"></strong><label><input type="checkbox" id="dbToggle">판에 표시</label></div>
+    <small id="dbInfo"></small><p id="dbDetails" hidden></p>
+    <div id="dbMoves"></div>
+    <div class="row dbFoot"><span id="dbCount"></span><button class="plain" id="dbExpand" hidden></button><button id="dbFollow" class="plain" hidden>DB 수순 보기</button><button id="dbDownload" hidden>.sdb 저장</button></div>
+   </section>
    <section class="panel analyze">
     <div class="banner">
-     <div class="row"><span class="turn"><i id="disc"></i><b id="side">흑 차례</b></span><button id="prefs" data-i="tune" class="plain" aria-label="분석 설정">랩피</button></div>
+     <div class="row"><span class="turn"><i id="disc"></i><b id="side">흑 차례</b></span><button id="openDB" data-i="database"><span id="dbButtonText">DB 열기</span></button><button id="prefs" data-i="tune" class="plain" aria-label="분석 설정">랩피</button></div>
      <div class="row score"><button id="score" title="평가값과 추정 승률 전환">분석 대기</button><span id="work"></span></div>
      <div id="bar"><b></b></div>
      <div class="row detail"><span id="stage">현재 국면에서 분석을 시작하세요</span><span id="clock"></span></div>
@@ -108,11 +143,12 @@ dialog{border:0;border-radius:19px;padding:0;width:min(520px,94%);max-height:88d
    </section>
   </aside>
  </div>
- <footer><span>수담 4.4.0 · 렌주룰 15 × 15</span><a href="privacy.html">개인정보 처리</a><button class="plain" id="about">사용법 · 라이선스</button></footer>
+ <footer><span>수담 4.5.0 · 렌주룰 15 × 15</span><a href="privacy.html">개인정보 처리</a><button class="plain" id="about">사용법 · 라이선스</button></footer>
 </main>
 <div id="toast" hidden role="status"></div>
 <dialog id="modal"><div class="row modalTop"><h2 id="heading"></h2><button id="close" data-i="close" class="plain" aria-label="닫기"></button></div><div id="body"></div></dialog>
 <input type="file" multiple id="upload" hidden>
+<input id="dbFile" type="file" accept=".sdb,.db" hidden>
 <script>// Renju Edit compatibility. Only the two SeqTree classes, strings and fixed arrays
 // are understood. No general object loader, class lookup or executable data.
 const Format=(()=>{
@@ -246,7 +282,7 @@ function clean(obj){
     ok(!(mask[p]&b)&&!((sets.get(p)||0n)&b));mask.push(mask[p]|b);sets.set(p,(sets.get(p)||0n)|b);
    }else{ok(p===-1&&m===-1);mask.push(0n)}
    size+=note.length+tag.length;ok(size<MAXBYTES);
-   return [p,m,note,tag,[0,1,2,3,4].includes(src)?src:0,evaluation(ev)]
+   return [p,m,note,tag,[0,1,2,3,4,5].includes(src)?src:0,evaluation(ev)]
  });
  return {rows:safe,now,title:String(obj.title||'새 연구').slice(0,90),folder:String(obj.folder||'').slice(0,64),fav:!!obj.fav}
 }
@@ -452,6 +488,7 @@ const Drive=(()=>{
 'use strict';
 const $=id=>document.getElementById(id),board=$('board'),ctx=board.getContext('2d');
 const icons={
+ database:'M4 6a8 3.5 0 1 0 16 0a8 3.5 0 1 0-16 0M4 6v12a8 3.5 0 0 0 16 0V6M4 12a8 3.5 0 0 0 16 0',
  books:'M4 4v16M8 4v16M12 6v14M16 5l4 14',cloud:'M7 18h11a4.5 4.5 0 0 0 0-9 6.5 6.5 0 0 0-12.6 1.8A3.7 3.7 0 0 0 7 18Z',
  file:'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6M9 17h4',help:'M22 12A10 10 0 1 1 2 12a10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2M12 17v.1',
  star:'M12 2l3.1 6.5L22 9.4l-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 6.9-.9Z',folder:'M2 6q0-2 2-2h5l2 3h9q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z',
@@ -549,11 +586,11 @@ function refresh(){
   const j=route[i],el=button(i?coord(row(j)[1]):'시작',()=>jump(j),(i%2?'black ':'')+(j===book.now?'now':''));
   el.title=i+'수';list.append(el)
  }
- list.scrollLeft=list.scrollWidth;branches();renderAnalysis();draw()
+ list.scrollLeft=list.scrollWidth;LibraryDB.refresh();branches();renderAnalysis();draw()
 }
 function branches(){
  const cl=kids(),played=playable(book.now),el=$('branches');el.replaceChildren();
- text('count',cl.length||'');text('source',row()[4]===3?'Quintet':row()[4]===2||row()[4]===4?'랩피':'');
+ text('count',cl.length||'');text('source',row()[4]===5?'DB':row()[4]===3?'Quintet':row()[4]===2||row()[4]===4?'랩피':'');
  text('origin',cl.some(i=>row(i)[4]>=2)?'파란색은 AI 분기':'');
  if(!cl.length)el.textContent=over?'대국이 끝난 자리입니다.':'판에 두면 새 분기가 기록됩니다.';
  for(const j of cl){
@@ -654,6 +691,7 @@ function drawBadges(){
    const m=v.pv[0];if(m==null||marked.has(m)||moves.includes(m)||marks[m])continue;
    label(m,scoreText(v,true),v===main?'#08634e':'#265773');marked.add(m)
  }
+ LibraryDB.paint(label,marked)
 }
 function locationOf(e){
  const a=board.getBoundingClientRect(),axis=(k,l,w)=>Math.round(((k-l)*1400/w-start)/gap);
@@ -894,9 +932,9 @@ function run(mode,via=[]){
  if(!moves.length)return notice('한 수 이상 둔 뒤 분석해 주세요.');
  if(over||!verifyBase(moves))return notice('대국이 끝났거나 금수인 국면입니다.');
  stopRun();marker=null;$('mark').setAttribute('aria-pressed',false);
- const worker=new Worker('study-worker-c38604ad2224.js'),job=active={worker,mode,root:book.now,base:moves.slice(),studied:0,lines:0};
+ const worker=new Worker('study-worker-b215bfa7cff7.js'),job=active={worker,mode,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set()};
  busy=true;clockStart=Date.now();phaseText='분석 준비 중';renderAnalysis();
- function tick(){const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.peer?'병행 · ':'')+(job.studied?job.studied+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
+ function tick(){const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.peer?(job.peerPoint!=null?coord(job.peerPoint)+' 병행 · ':'병행 · '):'')+(job.studied?job.studied+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
  tick();watch=setInterval(tick,1000);
  worker.onerror=event=>{if(active===job&&event.target===job.worker)stopRun('엔진 오류 · 화면을 새로고침해 주세요.')};
  worker.onmessage=event=>{if(event.target===job.worker)receive(event.data)};
@@ -904,6 +942,14 @@ function run(mode,via=[]){
    if(active!==job)return;
    try{
     const p=q.path||[],full=job.base.concat(p),atRoot=!p.length;
+    if(q.type==='sample'&&mode==='auto'){
+      if(atRoot&&!job.contenders&&!mate(q.value)&&Number(q.value.s)>=260){
+        const close=[q.value,...q.value.alts].filter(x=>!mate(x)&&x.pv?.length&&
+          Number(x.s)>=200&&Number(q.value.s)-Number(x.s)<=160);
+        if(close.length>1)job.contenders=close.map(x=>x.pv[0])
+      }
+      if(p.length===1&&mate(q.value)&&!q.value.s.startsWith('-'))job.refuted.add(p[0])
+    }
     if((atRoot&&((q.type==='sample'&&mate(q.value))||(q.type==='proof'&&q.checked)))||
        (p.length===1&&q.type==='sample'&&mate(q.value)&&q.value.s.startsWith('-M'))){
       job.complete=true;releasePeer(job)
@@ -970,37 +1016,69 @@ function run(mode,via=[]){
      if(active!==job||job.complete||over)return;
      let peer;
      try{
-       peer=job.peer=new Worker('study-worker-c38604ad2224.js');
-       peer.onerror=e=>{e.preventDefault();if(job.peer===peer)releasePeer(job)};
-       let streak=0,previous=null;
+       peer=job.peer=new Worker('study-worker-b215bfa7cff7.js');
+       peer.onerror=e=>{e.preventDefault();if(job.peer===e.target)releasePeer(job)};
+       let streak=0,previous=null,point=null;
+       // When the two searches agree on the same unproved leader for a
+       // long time, give one close competitor a fresh, unrestricted reply
+       // search. Reuse the existing worker slot, never add a third search.
+       function changeFocus(current){
+         if(point!==null||!job.contenders?.length||mate(current)||Number(current.s)<250)return false;
+         const move=job.contenders.find(m=>m!==current.pv[0]&&!job.refuted.has(m));
+         if(move==null||!verifyBase(job.base)||Verify.place(move)!==0)return false;
+         const old=peer;
+         let next;
+         try{
+           next=new Worker('study-worker-b215bfa7cff7.js');
+           next.onmessage=old.onmessage;
+           next.onerror=old.onerror;
+           old.terminate();
+           point=job.peerPoint=move;previous=null;streak=0;
+           job.peer=peer=next;
+           next.postMessage({...request,mode:'challenge',moves:job.base.concat(move),hash:Math.min(32,request.hash),count:1});
+           tick();return true
+         }catch{
+           next?.terminate();if(job.peer===next)releasePeer(job);
+           return false
+         }
+       }
        peer.onmessage=event=>{
-         if(active!==job||job.peer!==peer)return;
+         if(active!==job||job.peer!==event.target||event.target!==peer)return;
          const q=event.data;
          if(q.type==='error'||q.type==='done'){releasePeer(job);return}
-         if(q.path?.length||job.complete)return;
+         if(q.path?.length||job.complete||!['sample','live'].includes(q.type))return;
+         const raw=q.value;
+         if(!raw?.pv?.length)return;
+         if(point===null&&!mate(raw)&&(q.type==='sample'||raw.n>=6000000)&&changeFocus(raw))return;
+         let v=raw;
+         if(point!==null){
+           // The opponent plays here. Only their loss establishes a win
+           // for this move. Their win only eliminates this one candidate.
+           if(!raw.s.startsWith('-M')||raw.alts?.some(a=>!a.s.startsWith('-M'))){
+             previous=null;streak=0;
+             if(q.type==='sample'){releasePeer(job);receive({...q,path:[point]})}
+             return
+           }
+           v={...raw,d:raw.d+1,s:'+M'+(Number(raw.s.slice(2))+1),w:1,pv:[point,...raw.pv],alts:[]}
+         }
          if(q.type==='live'){
-           const v=q.value;
-           if(!mate(v)||!v.pv.length){streak=0;previous=null;return}
+           if(!mate(v)){streak=0;previous=null;return}
            if(previous&&v.d===previous.d&&v.s===previous.s&&v.pv[0]===previous.pv[0])return;
            streak=previous&&previous.d+1===v.d&&previous.pv[0]===v.pv[0]&&
              previous.s.startsWith('-')===v.s.startsWith('-')?streak+1:1;
            previous=v;
            if(streak<3)return
-         }else if(q.type!=='sample')return;
-         if(!mate(q.value)||!q.value.pv?.length||!verifyBase(job.base)){
-           releasePeer(job);return
          }
-         const status=Verify.place(q.value.pv[0]);
+         if(!mate(v)||!verifyBase(job.base)){releasePeer(job);return}
+         const status=Verify.place(v.pv[0]);
          if(status<0||status>2){releasePeer(job);return}
          // A completed depth is a real engine evaluation, not a proof.
          // A single long synchronous WASM call cannot service queued commands.
-         // After three consistent completed depths, let a fresh worker
-         // take over the continuation without waiting for the search cap.
          let follow=peer;
-         if(q.type==='live'){
+         if(q.type==='live'||point!==null){
            try{
-             follow=new Worker('study-worker-c38604ad2224.js');
-             follow.postMessage({...request,mode:'continue',result:q.value})
+             follow=new Worker('study-worker-b215bfa7cff7.js');
+             follow.postMessage({...request,mode:'continue',result:v})
            }catch{
              if(follow!==peer)follow.terminate();
              return
@@ -1010,7 +1088,8 @@ function run(mode,via=[]){
          if(follow!==peer)peer.terminate();
          job.worker.terminate();job.worker=follow;
          follow.onerror=worker.onerror;follow.onmessage=worker.onmessage;
-         receive({...q,type:'sample'});tick()
+         if(point!==null)receive({...q,type:'sample',path:[point]});
+         receive({...q,type:'sample',value:v,path:[]});tick()
        };
        peer.postMessage({...request,mode:'single',count:1,hash:Math.min(32,request.hash)});
        tick()
@@ -1062,7 +1141,7 @@ function chooseBranch(list){
  dialog('다음 수 선택','<div id="options"></div>');
  for(let j of list){
   const [,m,note,label,k]=row(j);
-  item($('options'),(label?label+' · ':'')+coord(m),note||(['직접 둔 수','자리 표시','랩피 예상 수순','Quintet 전술 수순','자동 연구'][k]),()=>{$('modal').close();jump(j)})
+  item($('options'),(label?label+' · ':'')+coord(m),note||(['직접 둔 수','자리 표시','랩피 예상 수순','Quintet 전술 수순','자동 연구','DB 수순'][k]),()=>{$('modal').close();jump(j)})
  }
 }
 $('remove').onclick=()=>{
@@ -1108,6 +1187,8 @@ async function importBooks(books){
 $('upload').onchange=async e=>{
  const selected=Array.from(e.target.files);e.target.value='';
  try{
+  const ref=selected.filter(f=>/\.(sdb|db)$/i.test(f.name));
+  if(ref.length){if(selected.length!==1)throw Error('DB 파일은 한 번에 하나씩 열어 주세요.');LibraryDB.open(ref[0]);return}
   const docs=[];
   for(const file of selected)docs.push(...await Format.unpack(file));
   await importBooks(docs)
@@ -1167,9 +1248,10 @@ async function showLibrary(){
 $('library').onclick=()=>showLibrary().catch(warn);
 function filesDialog(){
  const last=get('export-'+book.id);
- dialog('파일과 백업','<button id="down" class="primary">수담 파일 다운로드 (.sudam)</button><p id="lastFile"></p><div class="pair"><button id="importFile">파일 불러오기</button><button id="exportEdit">렌주에딧 내보내기</button></div><label><input type="checkbox" checked id="exportMate">승리 표시 포함 · B는 흑승, W는 백승</label><p>예를 들어 W36은 해당 수를 포함해 36수 안에 백이 이긴다는 엔진 판정입니다. 직접 적은 표시는 유지하고 겹친 판정은 메모에 씁니다. 100수 이상은 B+ 또는 W+로 표시하고 정확한 수는 메모에 남깁니다.</p><p>렌주에딧 파일은 수순·분기·메모·자리 표시를 담습니다. 평가값과 분석 기록까지 보관하려면 수담 파일을 선택하세요.</p><button id="fromMatch">현재 대국을 새 기보로 복사</button><button id="allFiles">기보함 전체 백업</button><button id="versions">이전 버전 복구</button><button id="toCloud">Google Drive 백업 · 복원</button><p>파일을 불러올 때는 새 사본이 생깁니다. 브라우저 데이터를 지우기 전에 별도로 백업해 주세요.</p>');
+ dialog('파일과 백업','<button id="down" class="primary">수담 파일 다운로드 (.sudam)</button><p id="lastFile"></p><div class="pair"><button id="importFile">파일 불러오기</button><button id="exportEdit">렌주에딧 내보내기</button></div><label><input type="checkbox" checked id="exportMate">승리 표시 포함 · B는 흑승, W는 백승</label><p>예를 들어 W36은 해당 수를 포함해 36수 안에 백이 이긴다는 엔진 판정입니다. 직접 적은 표시는 유지하고 겹친 판정은 메모에 씁니다. 100수 이상은 B+ 또는 W+로 표시하고 정확한 수는 메모에 남깁니다.</p><p>렌주에딧 파일은 수순·분기·메모·자리 표시를 담습니다. 평가값과 분석 기록까지 보관하려면 수담 파일을 선택하세요.</p><button id="fileDB" data-i="database">랩피 DB 열기 · .sdb / .db</button><button id="fromMatch">현재 대국을 새 기보로 복사</button><button id="allFiles">기보함 전체 백업</button><button id="versions">이전 버전 복구</button><button id="toCloud">Google Drive 백업 · 복원</button><p>파일을 불러올 때는 새 사본이 생깁니다. 브라우저 데이터를 지우기 전에 별도로 백업해 주세요.</p>');
  text('lastFile',last?'최근 다운로드 요청 · '+fmt(+last):'이 기기의 브라우저에 보관 중입니다.');
  $('down').onclick=()=>exportSudam().catch(warn);
+ $('fileDB').onclick=LibraryDB.dialogDB;
  $('importFile').onclick=()=>$('upload').click();
  $('exportEdit').onclick=()=>{try{download(new Blob([Format.toJava($('exportMate').checked?markedTree():book)],{type:'application/octet-stream'}),book.title+'.bin');notice('렌주에딧 파일 다운로드를 요청했습니다.')}catch(e){warn(e)}};
  $('fromMatch').onclick=async()=>{try{const moves=JSON.parse(localStorage.getItem('sudam1'))?.moves;
@@ -1249,8 +1331,175 @@ $('prefs').onclick=()=>{
  $('apply').onclick=()=>{settings={count:+$('pvCount').value,hash:+$('memory').value,pct:$('rate').checked,view:$('pov').value,learned:$('learned').checked,parallel:$('parallel').checked};remember('analysis',JSON.stringify(settings));$('modal').close();renderAnalysis();draw()}
 };
 $('help').onclick=$('about').onclick=()=>{
- dialog('연구판 사용법','<h3>기보 편집</h3><p>빈 곳을 눌러 흑백을 번갈아 둡니다. 기존 돌이나 수순을 누르면 해당 시점으로 이동합니다. 앞에서 다른 수를 두면 원래 갈래가 남습니다. 좌우 방향키는 한 수, 위아래는 분기 사이를 이동합니다.</p><p>자리 표시를 고른 뒤 판을 누르면 글자만 기록합니다. 휴지통 버튼은 현재 수부터 이어지는 갈래를 지웁니다. 기보함에서는 기보 전체를 휴지통에 옮기거나 복구할 수 있습니다.</p><h3>무한 분석과 자동 연구</h3><p>무한 분석은 현재 위치를 시간 제한 없이 읽습니다. 수를 두면 새 국면으로 옮깁니다. 직접 중지하거나 엔진이 탐색을 마치면 끝납니다. 자동 연구는 다음 후보를 스스로 따라가서 읽고, 앞 국면으로 돌아와 다른 대응을 조사합니다. 여러 방어에서 반복되는 공격은 최선의 방어 후보에도 직접 두어 봅니다. 수순이 달라도 같은 돌 배치라면 이미 들인 탐색량을 합산합니다. 장시간 풀리지 않으면 처음의 다른 후보도 비교합니다. 주요 수순은 기보에 남습니다.</p><p>집중 탐색을 병행하면 랩피가 시작 국면도 따로 읽습니다. 집중 탐색이 끝나거나 연속 세 깊이에서 승자와 첫 수가 같으면 결과를 받아 대응 수순을 저장합니다. 메모리와 배터리를 더 사용하므로 분석 설정에서 끌 수 있습니다.</p><p>목표 지정을 누르고 더 진행한 뒤 역분석을 누르면 선택한 경로를 뒤에서부터 분석합니다. 대응 채우기는 주요 방어 후보를 최대 5개씩 비교합니다. 분석 중 다른 앱으로 이동하면 브라우저가 작업을 멈출 수 있습니다.</p><h3>평가 읽기</h3><p>점수를 누르면 평가값과 추정 승률을 전환합니다. 이전은 후보별 마지막 평가이며 다음 국면은 그 수를 둔 뒤의 판정을 현재 차례에 맞게 환산한 값입니다. 빈 원은 평가가 없는 기보 분기입니다. 한 가지 방어가 지더라도 다른 방어가 남아 있으면 전체 패배로 판정하지 않습니다. B는 흑승, W는 백승입니다. 판 위 숫자는 그 수를 포함합니다. M은 랩피가 탐색한 승패와 남은 수의 추정치입니다. 출력 수순은 더 짧을 수 있습니다. VCT 검사는 Quintet이 찾은 공격과 주요 대응을 별도 확인합니다. 미확정은 승리가 없다는 뜻이 아닙니다. 패스나 모든 합법 방어를 망라하는 수학적 증명은 제공하지 않습니다.</p><h3>저장</h3><p>자동 저장은 이 브라우저에서만 유지됩니다. 파일 또는 Google Drive로 정기 백업하세요. 다른 사람과 공유할 때는 기보와 메모를 먼저 확인하세요.</p><p>수담 4.4.0 · Rapfi 0.45.2 (GPL v3) · Quintet 수담 개선판 · rif_rays1 + strict-three (MIT, © 2020 Renju Note) · Rapfi Networks (CC0)</p><a href="Sudam-4.4.0-source.zip">소스와 라이선스 다운로드</a><a href="privacy.html">개인정보 처리 안내</a>')
+ dialog('연구판 사용법','<h3>기보 편집</h3><p>빈 곳을 눌러 흑백을 번갈아 둡니다. 기존 돌이나 수순을 누르면 해당 시점으로 이동합니다. 앞에서 다른 수를 두면 원래 갈래가 남습니다. 좌우 방향키는 한 수, 위아래는 분기 사이를 이동합니다.</p><p>자리 표시를 고른 뒤 판을 누르면 글자만 기록합니다. 휴지통 버튼은 현재 수부터 이어지는 갈래를 지웁니다. 기보함에서는 기보 전체를 휴지통에 옮기거나 복구할 수 있습니다.</p><h3>무한 분석과 자동 연구</h3><p>무한 분석은 현재 위치를 시간 제한 없이 읽습니다. 수를 두면 새 국면으로 옮깁니다. 직접 중지하거나 엔진이 탐색을 마치면 끝납니다. 자동 연구는 다음 후보를 스스로 따라가서 읽고, 앞 국면으로 돌아와 다른 대응을 조사합니다. 여러 방어에서 반복되는 공격은 최선의 방어 후보에도 직접 두어 봅니다. 수순이 달라도 같은 돌 배치라면 이미 들인 탐색량을 합산합니다. 장시간 풀리지 않으면 처음의 다른 후보도 비교합니다. 주요 수순은 기보에 남습니다.</p><p>집중 탐색을 병행하면 랩피가 시작 국면도 따로 읽습니다. 첫 수의 평가가 비슷하면 다른 유력수도 따로 확인합니다. 집중 탐색이 승패를 내고 끝나거나 연속 세 깊이에서 승자와 첫 수가 같으면 결과를 받아 대응 수순을 저장합니다. 메모리와 배터리를 더 사용하므로 분석 설정에서 끌 수 있습니다.</p><p>목표 지정을 누르고 더 진행한 뒤 역분석을 누르면 선택한 경로를 뒤에서부터 분석합니다. 대응 채우기는 주요 방어 후보를 최대 5개씩 비교합니다. 분석 중 다른 앱으로 이동하면 브라우저가 작업을 멈출 수 있습니다.</p><h3>랩피 DB</h3><p>DB 열기에서 .sdb 또는 정렬된 Yixin 형식의 .db 파일을 선택합니다. 변환이 끝나면 .sdb로 저장할 수 있습니다. 보라색 후보는 DB 기록입니다. DB 수순 보기에서 원하시는 경우에만 기보에 추가합니다. 탭을 다시 열면 DB도 다시 선택해 주세요.</p><h3>평가 읽기</h3><p>점수를 누르면 평가값과 추정 승률을 전환합니다. 이전은 후보별 마지막 평가이며 다음 국면은 그 수를 둔 뒤의 판정을 현재 차례에 맞게 환산한 값입니다. 빈 원은 평가가 없는 기보 분기입니다. 한 가지 방어가 지더라도 다른 방어가 남아 있으면 전체 패배로 판정하지 않습니다. B는 흑승, W는 백승입니다. 판 위 숫자는 그 수를 포함합니다. M은 랩피가 탐색한 승패와 남은 수의 추정치입니다. 출력 수순은 더 짧을 수 있습니다. VCT 검사는 Quintet이 찾은 공격과 주요 대응을 별도 확인합니다. 미확정은 승리가 없다는 뜻이 아닙니다. 패스나 모든 합법 방어를 망라하는 수학적 증명은 제공하지 않습니다.</p><h3>저장</h3><p>자동 저장은 이 브라우저에서만 유지됩니다. 파일 또는 Google Drive로 정기 백업하세요. 다른 사람과 공유할 때는 기보와 메모를 먼저 확인하세요.</p><p>수담 4.5.0 · Rapfi 0.45.2 (GPL v3) · Quintet 수담 개선판 · rif_rays1 + strict-three (MIT, © 2020 Renju Note) · Rapfi Networks (CC0)</p><a href="Sudam-4.5.0-source.zip">소스와 라이선스 다운로드</a><a href="privacy.html">개인정보 처리 안내</a>')
 };
+
+// Read-only reference. DB records never become engine evaluations or drive backups.
+const LibraryDB=(()=>{
+ let activeFile=null,opening=null,seqId=0,lookupTimer,shown=[],expanded=false,current=null,fan=[],trailJob=null;
+ let display=get('dbOverlay','1')==='1',issue='';
+ const fmt=n=>new Intl.NumberFormat('ko-KR').format(n);
+ const volume=n=>n<1e6?(n/1000).toFixed(1)+' KB':(n/1e6).toFixed(1)+' MB';
+ function evaluate(value,who){
+   const {lab,v,m,b,d}=value;
+   const next=m!==-1,side=who^Number(next),sign=next?-1:1,label=lab>=65&&lab<=90?lab+32:lab;
+   // Yixin labels describe the previous player. Positive evaluation is
+   // for the player about to move, so a 'w' child wins for its parent.
+   const winner=label===119?1-side:label===108?side:-1;
+   const strong=winner>=0,draw=label===100;
+   const matePly=30000-Math.abs(v),distance=matePly+Number(next);
+   const precise=strong&&b===3&&(v>0)===(winner===side)&&matePly>=0&&distance>=1&&distance<=225;
+   const color=winner===0?'B':'W',num=sign*v;
+   const displayNumber=settings.view==='turn'?num:side?-v:v;
+   const short=strong?(precise?color+(distance<=99?distance:'+'):player(winner)+'승'):draw?'무':label===33?'추천':label===120?'제외':label===0?'기록':Math.abs(displayNumber)>999?(displayNumber>0?'+':'−')+'…':(displayNumber>0?'+':'')+displayNumber;
+   const fixed=side?-v:v;
+   const summary=strong?player(winner)+'승'+(precise?' '+color+distance:''):draw?'무승부':label===0?'기록 있음':label===33?'추천수':label===120?'제외된 수':'흑 '+(fixed>0?'+':'')+fixed;
+   const kind=['','상한','하한','정확값'][b]||'';
+   const detail=[summary,d>0?'깊이 '+d:'',kind,value.note].filter(Boolean).join(' · ');
+   const priority=strong?(winner===who?50000-(precise?distance:300):-50000+(precise?distance:0)):
+     draw?0:label===33?35000:label===120?-60000:label===0?-30500:num;
+   return {...value,short,summary,detail,priority,precise,winner,distance}
+ }
+ function ranked(hits,who,bans){
+   return hits.filter(x=>x.m!==-1&&!bans[x.m]).map(x=>evaluate(x,who)).sort((a,b)=>b.priority-a.priority||a.m-b.m)
+ }
+ function clear(){
+   seqId++;clearTimeout(lookupTimer);shown=[];current=null;fan=[];expanded=false;trailJob=null;issue='';
+   $('dbMoves').replaceChildren();$('dbDetails').hidden=true;$('dbFollow').hidden=true;
+   $('dbExpand').hidden=true;text('dbCount','');text('dbEval','')
+ }
+ function refresh(){
+   clear();if(!activeFile)return;
+   text('dbEval','조회 중');const token=seqId;
+   lookupTimer=setTimeout(()=>{if(token===seqId&&activeFile)activeFile.worker.postMessage({type:'query',id:token,seq:moves.slice(),next:!over})},40)
+ }
+ function paint(label,marked){
+   if(!activeFile||!display||!$('evals').checked)return;
+   for(const x of shown){
+     if(marked.has(x.m)||marks[x.m]||moves.includes(x.m))continue;
+     label(x.m,x.short,'#654497');marked.add(x.m)
+   }
+ }
+ function show(){
+   const target=$('dbMoves');target.replaceChildren();
+   text('dbEval',issue||(current?current.summary:'국면 기록 없음'));
+   text('dbCount',fan.length?'다음 수 '+fan.length+'곳':'');
+   $('dbDetails').hidden=!current?.note;
+   text('dbDetails',current?.note||'');
+   $('dbEval').title=current?.detail||'';
+   $('dbExpand').hidden=fan.length<=6;text('dbExpand',expanded?'접기':'전체 '+fan.length+'곳');
+   $('dbFollow').hidden=!fan.some(x=>x.precise);$('dbFollow').disabled=!!trailJob;
+   text('dbFollow',trailJob?'수순 확인 중':'DB 수순 보기');
+   shown=fan.filter(x=>x.lab&&x.lab!==120).slice(0,6);
+   for(const x of expanded?fan:fan.slice(0,6)){
+     const b=button(coord(x.m)+' '+x.short,()=>play(x.m),'dbChoice');
+     b.title=x.detail;b.setAttribute('aria-label',coord(x.m)+' '+x.detail);target.append(b)
+   }
+   target.classList.toggle('expanded',expanded);draw()
+ }
+ const validResult=q=>q.id===seqId&&!!activeFile;
+ function onResults(q){
+   if(!validResult(q))return;
+   if(trailJob){follow(q);return}
+   const at=q.hits.find(x=>x.m===-1);
+   current=at?evaluate(at,turn()):null;
+   fan=ranked(q.hits,turn(),marks);show()
+ }
+ function detach(){
+   activeFile?.worker.terminate();activeFile=null;clear();
+   $('dbDisplay').hidden=true;text('dbButtonText','DB 열기');draw()
+ }
+ function abandon(){
+   opening?.worker.terminate();opening=null;
+   $('dbProgress').hidden=true;text('dbButtonText',activeFile?'DB 연결됨':'DB 열기')
+ }
+ function fail(job,error){
+   if(opening===job){abandon();notice(error);return}
+   if(activeFile===job){clear();issue='조회 실패 · 파일을 다시 열어 주세요';show();notice(error)}
+ }
+ function open(file){
+   if(!file)return;
+   abandon();$('modal').close();
+   const worker=new Worker('study-db-6b67600cfea7.js');
+   const job=opening={worker,original:file.name,size:file.size};
+   $('dbProgress').hidden=false;text('dbState','DB 확인 중');$('dbMeter').removeAttribute('value');text('dbButtonText','DB 준비 중');
+   worker.onerror=e=>{e.preventDefault();fail(job,'DB를 읽지 못했습니다. 파일과 기기의 여유 공간을 확인해 주세요.')};
+   worker.onmessage=({data:q})=>{
+     if(q.type==='error'){if(q.id==null||q.id===seqId)fail(job,q.message);return}
+     if(q.type==='records'&&activeFile===job){onResults(q);return}
+     if(job!==opening)return;
+     if(q.type==='progress'){
+       $('dbMeter').value=q.count/q.total;
+       text('dbState','수담 DB 변환 중 · '+Math.floor(q.count*100/q.total)+'%');
+       return
+     }
+     if(q.type!=='ready')return;
+     detach();activeFile=Object.assign(job,{name:q.name,rows:q.rows,bytes:q.size,converted:q.file});opening=null;
+     $('dbDisplay').hidden=false;$('dbProgress').hidden=true;text('dbButtonText','DB 연결됨');
+     $('dbDownload').hidden=!q.converted;
+     text('dbInfo',q.name+' · '+volume(q.size)+' · '+fmt(q.rows)+'개 국면');
+     refresh();notice(q.converted?'변환 완료 · .sdb로 저장하면 다음부터 바로 열립니다.':'DB를 연결했습니다.')
+   };
+   worker.postMessage({type:'open',file})
+ }
+ function dialogDB(){
+    dialog('랩피 DB','<p id="dbStatus"></p><button id="dbSelect" class="primary">DB 파일 열기 (.sdb · .db)</button><div class="pair"><button id="dbExport">.sdb 저장</button><button id="dbOff">연결 해제</button></div><p>수담 전용 .sdb는 필요한 묶음만 읽습니다. 정렬된 Yixin 형식의 랩피 .db는 이 탭에서 변환합니다. 변환 중에는 탭을 열어 두세요. 대용량은 PC에서 먼저 변환한 뒤 휴대폰에서 .sdb로 여는 편이 좋습니다.</p><p>보라색은 DB에 저장된 다음 수 중 최대 6곳입니다. B는 흑승, W는 백승이고 숫자는 그 수를 포함한 기록입니다. AI의 실시간 평가와 직접 쓴 표시가 앞에 보입니다. 기록이 없는 곳은 자동 연구로 확인할 수 있습니다.</p><p>연결은 이 탭에서만 유지됩니다. 파일을 서버나 Drive에 올리지 않습니다. 직접 기보에 저장한 수순은 기보 백업에 포함됩니다.</p>');
+    text('dbStatus',activeFile?$('dbInfo').textContent:'연결된 DB가 없습니다.');
+    $('dbSelect').onclick=()=>{$('dbFile').click()};
+    $('dbOff').hidden=!activeFile;$('dbExport').hidden=!activeFile?.converted;
+    $('dbExport').onclick=save;$('dbOff').onclick=()=>{detach();$('modal').close()}
+ }
+ function save(){if(activeFile?.converted)download(activeFile.converted,activeFile.name)}
+ function startTrail(){
+   if(!activeFile||!fan.length||trailJob)return;
+   trailJob={seq:moves.slice(),path:[],winner:-1};show();
+   follow(null)
+ }
+ function follow(q){
+   const t=trailJob;if(!t)return;
+   const seq=t.seq.concat(t.path);
+   const who=seq.length%2;
+   const choices=q?ranked(q.hits,who,{}):fan;
+   if(!q)t.winner=current?.winner>=0?current.winner:choices.find(x=>x.precise)?.winner;
+   const here=q?.hits.find(x=>x.m===-1);
+   if(here&&evaluate(here,who).winner!==t.winner){endTrail();return}
+   // For a losing side, include the longest recorded defence. Do not pick
+   // a move that changes the winner or invent missing steps.
+   for(const x of choices){
+     if(!x.precise||x.winner!==t.winner||!verifyBase(seq))continue;
+     const outcome=Verify.place(x.m);
+     if(outcome<0||outcome>2||outcome&&outcome!==t.winner+1)continue;
+     t.path.push(x.m);
+     if(!outcome&&t.path.length<100&&seq.length+1<225){
+       activeFile.worker.postMessage({type:'query',id:seqId,seq:seq.concat(x.m),next:true});
+       return
+     }
+     break
+   }
+   endTrail()
+ }
+ function endTrail(){
+   const t=trailJob;trailJob=null;show();
+   if(!t?.path.length)return notice('승자가 일치하는 정확한 다음 수 기록이 없습니다.');
+   const base=book.now,id=seqId;
+   dialog('DB 수순 미리보기','<p id="dbLine"></p><p>DB에서 같은 승자로 표시된 수만 연결했습니다. 기록이 끝나면 거기서 멈춥니다. 기보에는 수순만 추가합니다.</p><button id="dbKeep" class="primary">기보에 수순 추가</button>');
+   text('dbLine',t.path.length+'수 · '+t.path.map(coord).join(' '));
+   $('dbKeep').onclick=()=>{
+     if(id!==seqId||base!==book.now)return;
+     const touched=[],j=insertLine(base,t.seq,t.path,5,touched);
+     if(j<0)return notice('렌주 규칙과 맞지 않는 수순입니다.');
+     persist(touched);$('modal').close();branches();draw();notice(t.path.length+'수를 기보에 연결했습니다.')
+   }
+ }
+ $('openDB').onclick=dialogDB;
+ $('dbFile').onchange=e=>{const f=e.target.files[0];e.target.value='';try{open(f)}catch(e){warn(e)}};
+ $('dbCancel').onclick=abandon;$('dbDownload').onclick=save;
+ $('dbExpand').onclick=()=>{expanded=!expanded;show()};
+ $('dbFollow').onclick=startTrail;$('dbToggle').checked=display;
+ $('dbToggle').onchange=()=>{display=$('dbToggle').checked;remember('dbOverlay',+display);draw()};
+ $('dbManage').onclick=dialogDB;
+ return {open,refresh,paint,dialogDB}
+})();
 
 async function bootStudy(){
  wood();R=(await WebAssembly.instantiate(ruleData)).instance.exports;
