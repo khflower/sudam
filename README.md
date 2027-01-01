@@ -1,10 +1,15 @@
-# 수담 4.2 · 렌주 웹앱
+# 수담 4.2.1 · 렌주 웹앱
 
-[웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://khflower.github.io/sudam/Sudam-4.2-source.zip)
+[웹에서 대국하기](https://khflower.github.io/sudam/) · [연구판 열기](https://khflower.github.io/sudam/study.html) · [전체 소스 다운로드](https://khflower.github.io/sudam/Sudam-4.2.1-source.zip)
 
 수담은 15×15 렌주 오목 앱입니다. 1~23단계는 자체 Rust 엔진을 사용합니다. 기본 난이도는 15단계입니다. 별도 옵션인 랩피와 모든 단계의 힌트에는 Rapfi 0.45.2를 사용합니다. 브라우저의 Web Worker가 기기 안에서 계산합니다. 모듈과 모델 파일은 처음 사용할 때 내려받습니다.
 
-## 연구판
+## 연구판 4.2.1
+
+연구판의 VCT 검사와 자동 연구에서 쓰는 Quintet에 수담의 간접 방어 보완(rif_rays1)과 삼 판정 보완(strict-three)을 적용했습니다. 금수로 끝나는 위협에서 흑의 간접 대응이 방어점의 합법성을 바꿀 수 있는지 재검사합니다. 삼을 연장하면서 동시에 오목을 완성하는 수는 삼의 근거에서 제외합니다. 이전 버전의 기보는 보존되며, 기존 VCT 결과는 해당 국면에서 VCT 검사를 다시 실행해 갱신할 수 있습니다. 일반 대국 엔진과 랩피의 평가기는 그대로입니다.
+
+간접 방어 회귀 검사는 소스 최상위 폴더에서 `cargo test --manifest-path vendor/Quintet/Cargo.toml --locked --release --lib indirect_j8_restores_h7`로 실행할 수 있습니다.
+
 
 상단의 **연구판**에서 현재 판의 수순을 복사하거나 마지막에 본 연구 기보를 엽니다. 수순을 거슬러 올라가 다른 위치를 누르면 기존 분기에 새 갈래가 생깁니다. 자리 표시와 국면별 메모, 폴더, 즐겨찾기, 이전 버전과 휴지통을 지원합니다. 좌표 입력에는 공백 없는 수순 또는 렌주노트 주소를 쓸 수 있습니다.
 
