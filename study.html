@@ -29,7 +29,7 @@ aside{display:grid;gap:14px}.banner{background:var(--dark);color:white;padding:1
 #work,.detail{font-size:12px;color:#c2dbd0;font-variant-numeric:tabular-nums}#stage{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#clock{flex:none}#bar{height:5px;border-radius:5px;background:#faf7ee;overflow:hidden;margin:3px 0 10px}#bar b{display:block;height:100%;width:50%;background:#030f0d;border-right:1px solid #6c877d;transition:width .2s}
 .pad{padding:15px 17px}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.primary,#stop{font-size:15px;height:45px;background:var(--green);color:white;border-color:var(--green)}.primary:enabled:hover{background:#115441;color:white}#auto{color:#135743;background:#e1f0e8;border-color:#aecdbf}#auto:hover:enabled{background:#cee7db}#stop,.danger{color:#9c3c21;background:#fff2e9;border-color:#f1c7ae;width:100%}
 .sub,#targetRow{justify-content:space-between;margin-top:10px;gap:5px}.sub button,#targetRow button{flex:1;font-size:13px;padding:6px 4px;min-height:34px}#targetRow{padding-top:9px;border-top:1px solid #e1e5dc}#targetRow button{background:none;border:0;color:#3e6158;min-height:29px}#targetRow button:hover{background:var(--pale)}
-#results:empty{display:none}#results{margin:10px 0 6px}.cand{width:100%;padding:6px 7px;border:0;border-radius:7px;font-weight:500;background:#f1f4ee;margin:3px 0;min-height:33px;font-size:13px}.cand b{color:#10614d;min-width:29px}.cand span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left;font-variant-numeric:tabular-nums}.cand strong{font-size:13px}.cand:first-child{background:#e3f1e8}
+#results:empty{display:none}#results{margin:10px 0 6px}.cand{width:100%;padding:6px 7px;border:0;border-radius:7px;font-weight:500;background:#f1f4ee;margin:3px 0;min-height:33px;font-size:13px}.cand b{color:#10614d;min-width:29px}.cand span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left;font-variant-numeric:tabular-nums}.cand strong{font-size:13px}.cand:first-child{background:#e3f1e8}.cand.recalled{background:#edf2f6}.cand small{color:#37607d;font-size:11px}.cand.recalled:first-child b{color:#235679}#results{max-height:190px;overflow:auto}
 .notes .row{min-height:28px}.notes .row h2,#memoLabel{font-size:15px;font-weight:bold}.notes button.plain{font-size:12px;color:var(--muted)}.notes small,#source,#origin{color:var(--muted);font-size:12px;font-weight:500}#source{margin-right:auto}
 .chips{display:flex;gap:5px;margin:5px 0 12px;overflow-x:auto;padding:2px 0 5px;scrollbar-width:thin;min-height:35px;align-items:center;font-size:13px;color:var(--muted)}
 .chips button{font:600 13px/1 system-ui;min-height:32px;min-width:36px;padding:5px 9px;border-radius:8px;flex:none;color:var(--ink)}#trail button.black{color:white;background:#243934;border-color:#243934}#trail button.now{box-shadow:inset 0 -3px #ef843b}#branches button{background:var(--pale);border-color:#c7dfd4;color:#145e49}#branches button.ai{background:#eff3fa;color:#285893;border-color:#d6e2f5}#branches button.marked{background:#fff3dc;color:#86400b;border-color:#e5c795}
@@ -108,7 +108,7 @@ dialog{border:0;border-radius:19px;padding:0;width:min(520px,94%);max-height:88d
    </section>
   </aside>
  </div>
- <footer><span>수담 4.2.1 · 렌주룰 15 × 15</span><a href="privacy.html">개인정보 처리</a><button class="plain" id="about">사용법 · 라이선스</button></footer>
+ <footer><span>수담 4.2.2 · 렌주룰 15 × 15</span><a href="privacy.html">개인정보 처리</a><button class="plain" id="about">사용법 · 라이선스</button></footer>
 </main>
 <div id="toast" hidden role="status"></div>
 <dialog id="modal"><div class="row modalTop"><h2 id="heading"></h2><button id="close" data-i="close" class="plain" aria-label="닫기"></button></div><div id="body"></div></dialog>
@@ -234,7 +234,7 @@ function evaluation(a){
    return {s:String(x.s),d:Number(x.d)||0,n:Number(x.n)||0,t:Number(x.t)||0,w:Math.max(0,Math.min(1,+x.w||0)),pv:x.pv}
  };
  const v=pick(a);v.alts=(a.alts||[]).slice(0,6).map(pick);v.vct=!!a.vct;v.proofVersion=a.proofVersion===421?421:0;v.partial=!!a.partial;v.saved=Number(a.saved)||0;
- v.stamp=Number(a.stamp)||0;return v
+ v.past=(a.past||[]).slice(0,32).map(pick);v.stamp=Number(a.stamp)||0;return v
 }
 function clean(obj){
  const {rows,now}=obj;ok(Array.isArray(rows)&&rows.length>0&&rows.length<=MAX&&Number.isInteger(now)&&now>=0&&now<rows.length);
@@ -648,10 +648,10 @@ function drawBadges(){
     const [x,y]=xy(m).map(point);ctx.beginPath();ctx.strokeStyle=src>=2?'#235981':'#145341';ctx.lineWidth=6;ctx.arc(x,y,28,0,Math.PI*2);ctx.stroke()
    }
  }
- const value=probeValue||row()[5];
- if($('evals').checked&&value)for(let [index,v] of [value,...(value.alts||[])].entries()){
+ const {values,main}=candidates();
+ if($('evals').checked)for(const v of values){
    const m=v.pv[0];if(m==null||marked.has(m)||moves.includes(m)||marks[m])continue;
-   label(m,scoreText(v,true),index?'#265773':'#08634e');marked.add(m)
+   label(m,scoreText(v,true),v===main?'#08634e':'#265773');marked.add(m)
  }
 }
 function locationOf(e){
@@ -671,7 +671,72 @@ window.addEventListener('keydown',e=>{
 
 const Verify=new WebAssembly.Instance(new WebAssembly.Module(ruleData)).exports;
 const mate=x=>/^[+-]?M\d+$/.test(x?.s||''), player=p=>p?'백':'흑';
+// Every stored evaluation is relative to the side to move at its node.
+// A lost child proves a winning move one ply up. A won child only refutes
+// that particular move; other defences may still exist.
+function withScores(prev,value){
+ const current={...value,stamp:Date.now()},used=new Set([value,...(value.alts||[])].map(v=>v.pv[0]));
+ const past=[];
+ if(prev)for(const x of [prev,...(prev.alts||[]),...(prev.past||[])]){
+   const m=x.pv[0];if(m==null||used.has(m)||x.vct||x.partial)continue;
+   used.add(m);const {s,w,pv,d,n,t}=x;past.push({s,w,pv,d,n,t});
+   if(past.length===32)break
+ }
+ current.past=past;return current
+}
+function fromChild(id,checkReply=true){
+ let c=row(id)[5];const m=row(id)[1];
+ // A child with a known winning reply is refuted. Stop at that edge:
+ // one refuted defence never establishes a forced loss at its parent.
+ if(checkReply&&!mate(c)&&!c?.vct){
+   for(const j of kids(id)){
+     const leaf=row(j)[5];
+     if(!mate(leaf)||!leaf.s.startsWith('-M'))continue;
+     const back=fromChild(j,false);if(back){c=back;break}
+   }
+ }
+ if(!c||c.partial&&!c.vct||!c.pv.length||c.pv.includes(m))return;
+ if(c.vct&&c.proofVersion!==421)return;
+ const loss=c.s.startsWith('-'),dist=Number(c.s.replace(/[+-]?M/,''))+1;
+ if(mate(c)&&loss&&c.alts?.some(v=>!v.s.startsWith('-M')))return;
+ return {s:c.vct?'0':mate(c)?(loss?'+M':'-M')+dist:String(-Number(c.s)),w:1-c.w,pv:[m,...c.pv],childVct:c.vct,
+   d:c.d,n:c.n,t:c.t,stamp:c.stamp,source:'다음 국면',derived:true}
+}
+function candidates(){
+ const stored=row()[5],ev=probeValue||stored,map=new Map();
+ const put=(v,source)=>{const m=v?.pv?.[0];if(m!=null&&!map.has(m))map.set(m,{...v,source})};
+ if(ev)for(const v of [ev,...(ev.alts||[])])put(v,'');
+ if(probeValue&&stored)for(const v of [stored,...(stored.alts||[])])put(v,'저장');
+ const indexed=new Set(kids().map(i=>row(i)[1]));
+ for(const v of stored?.past||[])if(indexed.has(v.pv[0]))put(v,'이전');
+ for(const j of kids()){
+   if(row(j)[4]===1)continue;
+   const c=fromChild(j);if(!c)continue;
+   const m=c.pv[0],old=map.get(m);
+   if(!old||((mate(c)||c.childVct)&&!old.vct&&!mate(old))||(!mate(old)&&!old.vct&&old.source&&c.stamp>(old.stamp||0)))map.set(m,c)
+ }
+ const values=Array.from(map.values());
+ const wins=values.filter(x=>mate(x)&&x.s[0]!=='-'&&!marks[x.pv[0]]);
+ if(wins.length&&!ev?.vct){
+   const best=wins.sort((a,b)=>Number(a.s.split('M')[1])-Number(b.s.split('M')[1]))[0];
+   return {main:best,values:[best,...values.filter(v=>v!==best)]}
+ }
+ const first=ev&&map.get(ev.pv[0]);
+ // A previous best move can now have a losing reply. Do not present the
+ // stale percentage or infer a loss for all other moves.
+ const refuted=first?.derived&&(first.childVct||mate(first))&&!mate(ev);
+ return {main:refuted?null:first,values,refuted}
+}
+function recordAt(id,x){
+ const prev=row(id)[5];
+ let next=withScores(prev,x);
+ if(prev&&((prev.vct&&prev.proofVersion===421)||mate(prev)&&!mate(next))){
+   next=withScores(next,prev)
+ }
+ row(id)[5]=next
+}
 function scoreText(x,short=false,who=turn()){
+ if(x.childVct)return player(1-who)+' VCT';
  if(x.vct)return short?(x.proofVersion===421?'VCT':'이전'):player(who)+' VCT'+(x.proofVersion===421?'':' · 이전 기록');
  if(mate(x)){
   const black=who===Number(x.s.startsWith('-'));
@@ -682,23 +747,24 @@ function scoreText(x,short=false,who=turn()){
  return short?text:player(pov)+(settings.pct?' 추정 ':' ')+text
 }
 function renderAnalysis(){
- const ev=probeValue||row()[5],state=ev?.vct?'Quintet 전술 트리':mate(ev)?'랩피 승패 표시':ev?'저장한 분석':'현재 국면에서 분석을 시작하세요';
- text('score',ev?scoreText(ev):over||'분석 대기');
+ const {main:ev,values,refuted}=candidates(),state=refuted?'저장한 응수에서 패배 · 다른 방어 확인':ev?.derived?'다음 국면에서 확인한 승리':ev?.vct?'Quintet 전술 트리':mate(ev)?'랩피 승패 표시':ev?'저장한 분석':'현재 국면에서 분석을 시작하세요';
+ text('score',ev?scoreText(ev):refuted?'다른 방어 확인':over||'분석 대기');
  const pct=ev?100*(turn()?1-ev.w:ev.w):50;
  $('bar').firstElementChild.style.width=pct+'%';
  text('work',ev?(ev.vct?(ev.partial?'대표 수순':'트리 확인'):(ev.d?'깊이 '+ev.d+' · ':'')+Intl.NumberFormat('ko-KR',{notation:'compact'}).format(ev.n||0)+' 노드'):'');
- text('stage',phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
+ text('stage',(!busy&&(refuted||ev?.derived))?state:phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
  for(let k of ['infinite','auto']){$(k).disabled=!!over||!moves.length;$(k).parentElement.hidden=busy}
  for(let k of ['replies','vct'])$(k).disabled=busy||!!over||!moves.length;
  $('stop').hidden=!busy;$('line').disabled=!ev?.pv?.length;
  $('results').replaceChildren();
- if(ev)for(let [i,x]of [ev,...ev.alts||[]].entries()){
+ for(let [i,x]of values.slice(0,8).entries()){
   if(!x.pv.length)continue;
-  const el=button('',()=>viewLine(x),'cand');
+  const el=button('',()=>viewLine(x),x.source?'cand recalled':'cand');
+  if(x.source){const a=document.createElement('small');a.textContent=x.source;el.append(a)}
   for(let [tag,v]of [['b',coord(x.pv[0])],['span',x.pv.slice(1,9).map(coord).join(' ')||'수순 보기'],['strong',scoreText(x,true)]]){
     const a=document.createElement(tag);a.textContent=v;el.append(a)
   }
-  el.title=scoreText(x)+' · '+x.pv.map(coord).join(' ');$('results').append(el)
+  el.title=scoreText(x)+' · 깊이 '+x.d+' · '+x.pv.map(coord).join(' ');$('results').append(el)
  }
  $('stop').textContent=active?.mode==='auto'?'자동 연구 멈추기':active?.mode==='infinite'?'무한 분석 멈추기':'탐색 멈추기';
  $('reverse').disabled=busy||pinned===null||pinned===book.now||pinned!==0&&!ids.includes(pinned)
@@ -748,14 +814,16 @@ function addFinish(id,seq,src,touched){
  }
 }
 function previousFocus(){
- // Only the coordinates of a previous result are reused. Imported scores never
- // become engine facts. Re-evaluate a promising continuation in the new worker.
- const stack=[book.now];let best=[],seen=0;
- while(stack.length&&seen++<12000){
-   const j=stack.pop(),ev=row(j)[5],p=path(j).length-moves.length;
+ // Coordinate hints only. Re-check a nearby decision before pursuing a remote line.
+ const start=moves.length,queue=[book.now];let best=[],rank=-1;
+ for(let k=0;k<queue.length&&k<12000;k++){
+   const j=queue[k],ev=row(j)[5],p=path(j).length-start;
    if(p>20)continue;
-   if(p>best.length&&(ev?.vct||mate(ev)))best=seqOf(j).slice(moves.length);
-   for(const k of kids(j))if(row(k)[4]!==1)stack.push(k)
+   if(p&&(mate(ev)||ev?.vct)){
+    const score=(p===1&&ev.s.startsWith('-M')?100:0)+(p===1?30:0)-p;
+    if(score>rank){best=seqOf(j).slice(start);rank=score}
+   }
+   if(queue.length<12000)for(const i of kids(j))if(row(i)[4]!==1)queue.push(i)
  }
  return best
 }
@@ -776,7 +844,7 @@ function run(mode,via=[]){
  if(!moves.length)return notice('한 수 이상 둔 뒤 분석해 주세요.');
  if(over||!verifyBase(moves))return notice('대국이 끝났거나 금수인 국면입니다.');
  stopRun();marker=null;$('mark').setAttribute('aria-pressed',false);
- const worker=new Worker('study-worker-2d4f0d5ecc07.js'),job=active={worker,mode,root:book.now,base:moves.slice(),studied:0,lines:0};
+ const worker=new Worker('study-worker-bd9c5a3120c3.js'),job=active={worker,mode,root:book.now,base:moves.slice(),studied:0,lines:0};
  busy=true;clockStart=Date.now();phaseText='분석 준비 중';renderAnalysis();
  function tick(){const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.studied?job.studied+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
  tick();watch=setInterval(tick,1000);
@@ -792,9 +860,14 @@ function run(mode,via=[]){
     if(q.type==='done'){stopRun(job.partial?'일부 수순 미검증 · 확인된 수만 저장':q.reason);return}
     if(q.type==='coverage'){phaseText='방어 후보 '+q.count+'개 확인';return}
     if(q.type==='live'){
+     // A completed loss at a child may be visible when the user immediately goes back.
+     if(!atRoot&&mate(q.value)){
+       const touched=[],j=insertLine(job.root,job.base,p,4,touched);
+       if(j>=0){recordAt(j,q.value);persist([...touched,j]);draw();renderAnalysis()}
+     }
      if(atRoot){
        probeValue=q.value;
-       if(mode==='infinite'){row()[5]={...probeValue,stamp:Date.now()};persist([book.now])}
+       if(mode==='infinite'||mate(probeValue)||probeValue.alts.length){recordAt(book.now,probeValue);persist([book.now])}
        renderAnalysis();draw()
      }else{
        text('stage',full.length+'수 '+coord(p.at(-1))+' 분석 중 · '+scoreText(q.value,true,full.length%2))
@@ -813,14 +886,14 @@ function run(mode,via=[]){
       if(q.checked&&ok===q.lines.length){
         const item={vct:true,proofVersion:421,partial:q.partial,s:'0',w:1,d:0,t:0,n:0,alts:[],pv:best,saved:ok,stamp:Date.now()};
         if(v&&mate(v))item.alts.push({...v,alts:[]});
-        row(id)[5]=item
+        row(id)[5]=withScores(v,item)
       }else if(!v)row(id)[5]={s:'0',w:.5,d:0,n:0,t:0,alts:[],pv:best,partial:true,saved:ok,stamp:Date.now()};
       if(ok!==q.lines.length||!q.checked||q.partial)job.partial=true;
       job.lines+=ok
     }else if(q.type==='sample'){
       job.studied++;
       const v={...q.value,stamp:Date.now()},prev=row(id)[5];
-      if((!prev?.vct||prev.proofVersion!==421)&&(!mate(prev)||mate(v)))row(id)[5]=v;
+      recordAt(id,v);
       if(mode!=='infinite'||mate(v)){
         for(let x of [v,...v.alts])if(x.pv?.length)insertLine(id,full,x.pv,2,touched)
       }
@@ -829,11 +902,15 @@ function run(mode,via=[]){
     persist([...new Set([...touched,id])]);branches();renderAnalysis();draw()
    }catch(e){stopRun('자동 추가 실패');warn(e)}
  };
- worker.postMessage({mode,moves:job.base,via,revisit:mode==='auto'&&!via.length?previousFocus():[],rules:ruleData,hash:settings.hash,count:settings.count})
+ const evaluated=new Set(candidates().values.map(v=>v.pv[0]));
+ const missing=kids().filter(i=>row(i)[4]!==1&&!evaluated.has(row(i)[1])).map(i=>row(i)[1]).slice(0,8);
+ const focus=candidates().main;
+ const review=mate(focus)&&focus.s.startsWith('+M')?focus.pv.slice(0,12):[];
+ worker.postMessage({mode,moves:job.base,via,missing,review,revisit:mode==='auto'&&!via.length?previousFocus():[],rules:ruleData,hash:settings.hash,count:settings.count})
 }
 for(let mode of ['infinite','auto','replies','vct'])$(mode).onclick=()=>run(mode);
 $('stop').onclick=()=>stopRun();
-$('line').onclick=()=>saveLine(probeValue||row()[5]);
+$('line').onclick=()=>saveLine(candidates().main);
 $('score').onclick=()=>{settings.pct=!settings.pct;remember('analysis',JSON.stringify(settings));renderAnalysis();draw()};
 $('reverse').onclick=()=>{
  if(pinned===null)return;
@@ -1062,7 +1139,7 @@ $('prefs').onclick=()=>{
  $('apply').onclick=()=>{settings={count:+$('pvCount').value,hash:+$('memory').value,pct:$('rate').checked,view:$('pov').value};remember('analysis',JSON.stringify(settings));$('modal').close();renderAnalysis();draw()}
 };
 $('help').onclick=$('about').onclick=()=>{
- dialog('연구판 사용법','<h3>기보 편집</h3><p>빈 곳을 눌러 흑백을 번갈아 둡니다. 기존 돌이나 수순을 누르면 해당 시점으로 이동합니다. 앞에서 다른 수를 두면 원래 갈래가 남습니다. 좌우 방향키는 한 수, 위아래는 분기 사이를 이동합니다.</p><p>자리 표시를 고른 뒤 판을 누르면 글자만 기록합니다. 휴지통 버튼은 현재 수부터 이어지는 갈래를 지웁니다. 기보함에서는 기보 전체를 휴지통에 옮기거나 복구할 수 있습니다.</p><h3>무한 분석과 자동 연구</h3><p>무한 분석은 현재 위치를 시간 제한 없이 읽습니다. 수를 두면 새 국면으로 옮깁니다. 직접 중지하거나 엔진이 탐색을 마치면 끝납니다. 자동 연구는 다음 후보를 스스로 따라가서 읽고, 앞 국면으로 돌아와 다른 대응을 조사합니다. 주요 수순은 기보에 남습니다.</p><p>목표 지정을 누르고 더 진행한 뒤 역분석을 누르면 선택한 경로를 뒤에서부터 분석합니다. 대응 채우기는 주요 방어 후보를 최대 5개씩 비교합니다. 분석 중 다른 앱으로 이동하면 브라우저가 작업을 멈출 수 있습니다.</p><h3>평가 읽기</h3><p>점수를 누르면 평가값과 추정 승률을 전환합니다. M은 랩피가 탐색한 승패와 남은 수의 추정치입니다. 출력 수순은 더 짧을 수 있습니다. VCT 검사는 Quintet이 찾은 공격과 주요 대응을 별도 확인합니다. 미확정은 승리가 없다는 뜻이 아닙니다. 패스나 모든 합법 방어를 망라하는 수학적 증명은 제공하지 않습니다.</p><h3>저장</h3><p>자동 저장은 이 브라우저에서만 유지됩니다. 파일 또는 Google Drive로 정기 백업하세요. 다른 사람과 공유할 때는 기보와 메모를 먼저 확인하세요.</p><p>수담 4.2.1 · Rapfi 0.45.2 (GPL v3) · Quintet 수담 개선판 · rif_rays1 + strict-three (MIT, © 2020 Renju Note) · Rapfi Networks (CC0)</p><a href="Sudam-4.2.1-source.zip">소스와 라이선스 다운로드</a><a href="privacy.html">개인정보 처리 안내</a>')
+ dialog('연구판 사용법','<h3>기보 편집</h3><p>빈 곳을 눌러 흑백을 번갈아 둡니다. 기존 돌이나 수순을 누르면 해당 시점으로 이동합니다. 앞에서 다른 수를 두면 원래 갈래가 남습니다. 좌우 방향키는 한 수, 위아래는 분기 사이를 이동합니다.</p><p>자리 표시를 고른 뒤 판을 누르면 글자만 기록합니다. 휴지통 버튼은 현재 수부터 이어지는 갈래를 지웁니다. 기보함에서는 기보 전체를 휴지통에 옮기거나 복구할 수 있습니다.</p><h3>무한 분석과 자동 연구</h3><p>무한 분석은 현재 위치를 시간 제한 없이 읽습니다. 수를 두면 새 국면으로 옮깁니다. 직접 중지하거나 엔진이 탐색을 마치면 끝납니다. 자동 연구는 다음 후보를 스스로 따라가서 읽고, 앞 국면으로 돌아와 다른 대응을 조사합니다. 주요 수순은 기보에 남습니다.</p><p>목표 지정을 누르고 더 진행한 뒤 역분석을 누르면 선택한 경로를 뒤에서부터 분석합니다. 대응 채우기는 주요 방어 후보를 최대 5개씩 비교합니다. 분석 중 다른 앱으로 이동하면 브라우저가 작업을 멈출 수 있습니다.</p><h3>평가 읽기</h3><p>점수를 누르면 평가값과 추정 승률을 전환합니다. 이전은 후보별 마지막 평가이며 다음 국면은 그 수를 둔 뒤의 판정을 현재 차례에 맞게 환산한 값입니다. 빈 원은 평가가 없는 기보 분기입니다. 한 가지 방어가 지더라도 다른 방어가 남아 있으면 전체 패배로 판정하지 않습니다. M은 랩피가 탐색한 승패와 남은 수의 추정치입니다. 출력 수순은 더 짧을 수 있습니다. VCT 검사는 Quintet이 찾은 공격과 주요 대응을 별도 확인합니다. 미확정은 승리가 없다는 뜻이 아닙니다. 패스나 모든 합법 방어를 망라하는 수학적 증명은 제공하지 않습니다.</p><h3>저장</h3><p>자동 저장은 이 브라우저에서만 유지됩니다. 파일 또는 Google Drive로 정기 백업하세요. 다른 사람과 공유할 때는 기보와 메모를 먼저 확인하세요.</p><p>수담 4.2.2 · Rapfi 0.45.2 (GPL v3) · Quintet 수담 개선판 · rif_rays1 + strict-three (MIT, © 2020 Renju Note) · Rapfi Networks (CC0)</p><a href="Sudam-4.2.2-source.zip">소스와 라이선스 다운로드</a><a href="privacy.html">개인정보 처리 안내</a>')
 };
 
 async function bootStudy(){
