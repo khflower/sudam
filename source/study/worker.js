@@ -171,11 +171,23 @@ function search(path,budget,choices,label,depth=99,quota=0){
 // Only the current session's verified Quintet results enter this index.
 const certified=VctProof.index(), registered=new Set(), queue=new Map(), tried=new Set();
 let proofMs=0,localHits=0,imports=0,hasDB=false;
+// Recent work only. Retiring a key can permit rechecking that position,
+// never an inference about its outcome. The study tree is independent.
+function rememberRecent(items,id,limit){
+ if(items.size>=limit){
+   let left=limit/8;
+   for(const old of items){
+     items.delete(old);
+     if(!--left)break
+   }
+ }
+ items.add(id)
+}
 function rememberProof(board,loss,pv){
  const entry=certified.put(board,loss,pv);
  if(!entry)return;
  const key=VctProof.key(board);
- if(registered.size<2048&&!registered.has(key)&&queue.size<1800)queue.set(key,entry)
+ if(!registered.has(key)&&queue.size<1800)queue.set(key,entry)
 }
 // Probe the attacker's turn along a promising PV, shallowest first.
 // The PV is only a route to the candidate. Quintet reconstructs a new
@@ -218,15 +230,14 @@ function packStudyProofs(entries,send){
 }
 function seedProofs(){
  if(!hasDB||!queue.size)return;
- // Keep the previous depth order and import capacity. The grouped
- // encoding is available only in the threaded Relaxed SIMD engine.
- const room=2048-registered.size;
- const pending=room>0?[...queue].filter(([,entry])=>entry.board.length<225)
-   .sort((a,b)=>a[1].board.length-b[1].board.length).slice(0,room):[];
+ // Keep the batch bound in rememberProof. A full history of sent
+ // keys must never block a later batch of newly verified positions.
+ const pending=[...queue].filter(([,entry])=>entry.board.length<225)
+   .sort((a,b)=>a[1].board.length-b[1].board.length);
  if(mtHost&&hardware==='Relaxed SIMD')packStudyProofs(pending.map(x=>x[1]),send);
  else for(const [, {board,loss}]of pending)
    send('YXEDITTVDDATABASE 7 '+(loss?'87 -29500':'76 29500')+' 0 '+board.map(coord).join(' ')+' DONE');
- for(const [id]of pending){registered.add(id);imports++}
+ for(const [id]of pending){rememberRecent(registered,id,8192);imports++}
  queue.clear();evidence()
 }
 function cachedResult(path,entry,announce=true){
@@ -287,10 +298,10 @@ async function tactical(path,work=150000){
 // opportunistic pass bounded. A budget miss is never a loss.
 function earlyTactic(path,board,budget){
  if(!Q||mode!=='auto'||!path.length||budget<750||board.length<9||
-    proofMs>100+(performance.now()-started)*.055||tried.size>=4096)return false;
+    proofMs>100+(performance.now()-started)*.055)return false;
  const key=VctProof.key(board);
  if(tried.has(key))return false;
- tried.add(key);
+ rememberRecent(tried,key,4096);
  return solveTree(path,budget>=3800?[[6,1100],[12,3600]]:[[6,750]],true)
 }
 function finish(reason){say('done',{reason,proofHits:localHits,proofNodes:certified.size,proofImports:imports,proofMs:Math.round(proofMs)})}
