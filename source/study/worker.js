@@ -21,6 +21,7 @@ const phase=(name,path=[])=>say('phase',{name,path});
 // Only root iterations or independently checked proofs can decide the game.
 let sessionV2=null;
 function studyController(request){
+ const version=request.researchControl===7?'V4':'V2';
  const suggestions=new Map(),observations=new Map();
  const used=new Set(),checked=new Set(),root=base.slice();
  let stable=null,streak=0,decided=null,emitted=0,ts=-5000,visits=0;
@@ -95,7 +96,7 @@ function studyController(request){
  }
  function rootEvent(v){
    if(decided||!v.pv?.length)return;
-   if(!valid([],v)){stable=null;streak=0;return false}
+   if(v.bound||v.restricted||v.partial||v.liveOnly||v.foreign||v.broken||!valid([],v)){stable=null;streak=0;return false}
    if(isMate(v.s)){
      const same=stable&&stable.pv[0]===v.pv[0]&&stable.s.startsWith('-')===v.s.startsWith('-');
      if(!same||stable.d>v.d||stable.d+1<v.d)streak=1;
@@ -107,6 +108,8 @@ function studyController(request){
  }
  function helper(message){
    if(decided)return;
+   const signal4=/^MESSAGE SUDAM2 V4 (preview|follow|reply) (\d+) (\d+) (\d+)$/.exec(message.trim());
+   if(signal4){say('researchCosts',{what:signal4[1],fields:signal4.slice(2).map(Number)});return}
    const receipt=/^MESSAGE SUDAM2 JOINED (\d+)$/.exec(message);
    if(receipt){
      const length=Number(receipt[1]);
@@ -144,7 +147,7 @@ function studyController(request){
      }else{
        // Save a local estimate so a researcher can revisit the branch.
        // Helpers are never allowed to turn a reported mate into a root win.
-       say('sample',{path:p,value:{...v,liveOnly:false},label:'V2 보조 탐색'})
+       say('sample',{path:p,value:{...v,liveOnly:false},label:version+' 보조 탐색'})
      }
      emitted++;
      say('v2stats',{visits,unique:observations.size,path:p,proofTime:Math.round(proofTime),depth});
@@ -153,14 +156,15 @@ function studyController(request){
  return {rootEvent,helper,describe,verify,valid,get decision(){return decided},get stats(){return {visits,unique:observations.size,emitted,proofTime:Math.round(proofTime)}}}
 }
 async function automaticV2(q){
+ const version=q.researchControl===7?'V4':'V2';
  await loadProofEngine();checkTurn();
  for(const x of q.proven||[])rememberProof(x.board,x.loss,x.pv);
  const resident=certified.get(base);
- if(resident?.pv?.length){cachedResult([],resident);return finish('V2 · 확인한 연속 공격 재사용')}
- phase('자동 연구 V2 · 연속 공격 검사',[]);
- if(solveTree([],[[6,2400],[12,6500]],true))return finish('V2 · 퀸텟 연속 공격 확인');
+ if(resident?.pv?.length){cachedResult([],resident);return finish(version+' · 확인한 연속 공격 재사용')}
+ phase('자동 연구 '+version+' · 연속 공격 검사',[]);
+ if(solveTree([],[[6,2400],[12,6500]],true))return finish(version+' · 퀸텟 연속 공격 확인');
  hasDB=false;
- if(!engine)await startEngine(false);else say('hardware',{threads,hardware});
+ if(!engine)await startEngine(false,q.researchControl===7);else say('hardware',{threads,hardware});
  checkTurn();say('handover',{reused:warm});
  const candidate=[q.drill,q.review,q.resumeHint,q.revisit].find(v=>v?.length&&prefix(v).length===v.length);
  const guide=candidate||[];
@@ -174,9 +178,9 @@ async function automaticV2(q){
  try{
    send('INFO USEDATABASE 0');
    send('INFO SUDAM_HINTS '+(q.count||3)+' '+pack(hints));
-   send('INFO SUDAM_STUDY '+(q.researchControl===1?1:3)+' '+code);
+   send('INFO SUDAM_STUDY '+(q.researchControl===7?7:q.researchControl===1?1:3)+' '+code);
    for(;;){
-     v=search([],0,1,'V2 · 시작 국면과 하위 분기 분석',200,0);
+     v=search([],0,1,version+' · 시작 국면과 하위 분기 분석',200,0);
      checkTurn();
      if(ctl.decision){v=ctl.decision;break}
      if(isMate(v.s)&&ctl.valid([],v))break;
@@ -189,13 +193,13 @@ async function automaticV2(q){
    if(engine&&!signal?.[0])send('INFO SUDAM_STUDY 0 -')
  }
  const winner={...v,alts:[],liveOnly:false};
- say('sample',{path:[],value:winner,label:'V2 · 시작 국면 승패 확인'});
+ say('sample',{path:[],value:winner,label:version+' · 시작 국면 승패 확인'});
  say('v2stats',{...ctl.stats,complete:true});
  if(!v.vct){
     extendMate([],winner);
     await expand(winner,q.replyCount||5)
  }
- return finish('V2 · 승패와 주요 대응 저장')
+ return finish(version+' · 승패와 주요 대응 저장')
 }
 
 function line(text){
@@ -303,12 +307,13 @@ function setupCommands(db){
  return ['START 15','INFO RULE 4','INFO STRENGTH 100','INFO HASH_SIZE '+(limit*1024),'INFO THREAD_NUM '+threads,'INFO TIMEOUT_MATCH 0',
  'INFO MAX_NODE 0','INFO PONDERING 0','INFO SHOW_DETAIL 2','INFO USEDATABASE '+(db?1:0)]
 }
-async function startEngine(db){
+async function startEngine(db,v4=false){
  phase('랩피 준비 중');
  const variants=__ENGINES__;
  if((threads>1||ticket)&&self.crossOriginIsolated&&typeof SharedArrayBuffer==='function'){
    try{
-     engine=await threaded(preferFast?variants.fast:variants.portable);
+     const urls=v4?variants.v4:variants;
+     engine=await threaded(preferFast?urls.fast:urls.portable);
      hardware=preferFast?'Relaxed SIMD':'SIMD';
      for(const c of setupCommands(db))send(c);
      say('hardware',{threads,hardware});return

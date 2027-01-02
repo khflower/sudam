@@ -26,7 +26,7 @@ const fmt=d=>new Date(d).toLocaleString('ko-KR',{month:'numeric',day:'numeric',h
 let book,children=[],ids=[],moves=[],marks={},over='',R,hover=-1,busy=false,toastTimer,marker=null,pinned=null,dirty=false,localOK=false,serial=0;
 let analysis=null,active=null,watch=null,phaseText='',chosen=0,probeValue=null,clockStart=0;
 
-let settings={threads:0,count:3,replies:5,hash:32,pct:true,view:'turn',learned:true,parallel:true,studyV2:true};
+let settings={threads:0,count:3,replies:5,hash:32,pct:true,view:'turn',learned:true,parallel:true,studyV2:true,pinV2:false};
 try{const opt=JSON.parse(get('analysis','{}'));
  if([1,3,5,8,10].includes(opt.count)&&[16,32,64,128].includes(opt.hash))settings={...settings,...opt}
 }catch{}

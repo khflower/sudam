@@ -8,14 +8,16 @@ def create_study(read,write,code,game):
         return name
     proof=asset('quintet','.wasm',(Path(__file__).parent/'quintet.wasm').read_bytes())
     engines={'base':asset('rapfi-base','.wasm',(Path(__file__).parent/'rapfi.wasm').read_bytes())}
-    for stem,k in [('m','fast'),('t','portable'),('s','single')]:
+    engines['v4']={}
+    for stem,k in [('m','fast'),('t','portable'),('s','single'),('v4m','fast'),('v4t','portable')]:
+        urls=engines['v4'] if stem.startswith('v4') else engines
         wasm=asset('rapfi-'+k,'.wasm',(Path(__file__).parent/(stem+'.wasm')).read_bytes())
         js=read(stem+'.js')
         if k=='single':
             engines['swasm']=wasm
             engines['sjs']=asset('rapfi-single','.js',('(function(){\n'+js+'\nself.RapfiFast=Rapfi})();').encode())
         else:
-            engines[k]=asset('rapfi-'+k,'.js',(js+'\n'+read('study/mt-host.js').replace('__MTWASM__',wasm)).encode())
+            urls[k]=asset('rapfi-'+k,'.js',(js+'\n'+read('study/mt-host.js').replace('__MTWASM__',wasm)).encode())
     worker=asset('study-worker','.js',(read('rapfi.js')+'\n'+(read('study/proofs.js')+'\n'+read('study/response.js')+'\n'+read('study/branch.js')+'\n'+read('study/worker.js')).replace('__ENGINES__',json.dumps(engines)).replace('__QUINTET__',proof)).encode())
     dbworker=asset('study-db','.js',read('study/dbworker.js').encode())
     template=read('study/index.html')

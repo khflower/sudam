@@ -53,7 +53,7 @@ function leaseStudy(role,plan){
  const n=plan[role];
  if(!canShare||singlePage||!n)return new Worker('__WORKER__');
  const peer=role==='peer',position=peer?moves.join(','):'';
- const key=[book.id,n,plan.fast,plan.v2?'v2':'v1',peer&&!plan.v2?Math.min(32,settings.hash):settings.hash].join('/');
+ const key=[book.id,n,plan.fast,plan.studyVersion||'V1',peer&&!plan.v2?Math.min(32,settings.hash):settings.hash].join('/');
  let owner=peer?selectFocus(key,position):studySessions.get(role);
  if(owner&&owner.key!==key){
    freeFocus(owner);studySessions.delete(role);owner=null
@@ -269,6 +269,11 @@ function threadPlan(paired,light=false){
  const main=Math.max(1,Math.floor(budget*.45));
  return {main,peer:budget-main,fast:canRelax}
 }
+// Resolve once per job, after the hardware limit and the thread split.
+function integratedVersion(threads){
+ if(!settings.parallel||settings.studyV2===false||!canShare||singlePage)return '';
+ return settings.pinV2===true||threads>16?'V2':'V4'
+}
 function hardwareInfo(job,q,part){
  if(q.type==='hardware'){
    job.hw[part]={threads:q.threads,hardware:q.hardware,nps:0,at:0};
@@ -292,7 +297,7 @@ function drawRate(job){
  if(!count)return;
  const hint=running.map(v=>v.threads+'스레드 · '+v.hardware).join(' / ');
  const speed=nps>0?'초당 '+(nps>=10000?(nps/10000).toFixed(1)+'만':Math.round(nps).toLocaleString('ko-KR'))+' 노드':'탐색 준비 중';
- text('cpuCount',count+'스레드'+(job.v2?' · 자동 연구 V2':job.restarting?' · 집중 탐색 복구 중':b?' · 병행':job.focusUnavailable?' · 단독':'')+(job.continuedAt?' · 깊이 '+job.continuedAt+'에서 이어 읽기':job.reused?' · 기록 재사용':''));
+ text('cpuCount',count+'스레드'+(job.v2?' · 자동 연구 '+job.studyVersion:job.restarting?' · 집중 탐색 복구 중':b?' · 병행':job.focusUnavailable?' · 단독':'')+(job.continuedAt?' · 깊이 '+job.continuedAt+'에서 이어 읽기':job.reused?' · 기록 재사용':''));
  text('nps',speed);
  engine.title=hint+' · 최근 탐색 속도의 합계'+(job.lastPeerIssue?' · 직전 보조 엔진 응답 '+job.lastPeerIssue:'')
 }
@@ -583,9 +588,9 @@ function renderAnalysis(){
  $('bar').firstElementChild.style.width=pct+'%';
  text('work',ev?.closure?'':ev?.backed?'하위 수순에서 확인':ev?(ev.vct?(ev.partial?'대표 수순':'트리 확인'):(ev.d?'깊이 '+ev.d+' · ':'')+Intl.NumberFormat('ko-KR',{notation:'compact'}).format(ev.n||0)+' 노드'):'');
  text('stage',over?'대국 종료':!busy&&row()[5]?.foreign&&!checkedReading()?'규칙에 맞지 않는 평가 수순 제외':ev?.closure?state:phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
- const v2Ready=settings.parallel&&settings.studyV2!==false&&canShare&&!singlePage&&threadPlan(false).main>=2;
+ const nextVersion=integratedVersion(threadPlan(false).main);
  const action=$('auto').querySelector('.studyMode');
- if(action)action.textContent=v2Ready?'자동 연구 V2':'자동 연구';
+ if(action)action.textContent=nextVersion?'자동 연구 '+nextVersion:'자동 연구';
  $('auto').disabled=!!over||!moves.length;$('auto').hidden=busy;
  for(let k of ['replies','vct'])$(k).disabled=busy||!!over||!moves.length;
  $('stop').hidden=!busy;$('line').disabled=!ev?.pv?.length;
@@ -763,9 +768,11 @@ function run(mode,via=[]){
  const review=mate(focus)&&focus.s.startsWith('+M')?focus.pv.slice(0,12):[];
  const plan=threadPlan(!targeted&&mode==='auto'&&settings.parallel&&!via.length&&!review.length,mode==='vct');
  const drill=mode==='auto'&&!targeted&&!via.length&&!review.length?priorBranch(book.now):[];
- const v2=!!(mode==='auto'&&!via.length&&settings.parallel&&settings.studyV2!==false&&canShare&&!singlePage&&plan.main+plan.peer>=2);
- if(v2){plan.main+=plan.peer;plan.peer=0;plan.v2=true}
- const worker=v2?leaseStudy('peer',{...plan,peer:plan.main}):mode==='auto'?leaseStudy('main',plan):new Worker('__WORKER__'),job=active={worker,book,hw:{},mode,v2,defence, targeted,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set(),scores:new Map(),tested:new Set()};
+ const studyVersion=mode==='auto'&&!via.length?integratedVersion(plan.main+plan.peer):'';
+ // Both use the v2 worker protocol. Keep held searches separate by version.
+ const v2=!!studyVersion;
+ if(v2){plan.main+=plan.peer;plan.peer=0;plan.v2=true;plan.studyVersion=studyVersion}
+ const worker=v2?leaseStudy('peer',{...plan,peer:plan.main}):mode==='auto'?leaseStudy('main',plan):new Worker('__WORKER__'),job=active={worker,book,hw:{},mode,v2,studyVersion,defence, targeted,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set(),scores:new Map(),tested:new Set()};
  busy=true;clockStart=Date.now();phaseText='분석 준비 중';showDescent([],phaseText);$('progressRow').hidden=true;renderAnalysis();
  function tick(){drawRate(job);const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.peer&&job.peerPoint!=null?coord(job.peerPoint)+' · ':'')+(job.v2stats?.unique?job.v2stats.unique+'곳 · ':job.studied?job.studied+'곳 · ':'')+(job.backed?'역산 '+job.backed+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
  let lastWrite=performance.now();
@@ -787,11 +794,11 @@ function run(mode,via=[]){
      if(q.type==='hardware')job.startFocus?.();
      return
    }
-   if(q.type==='unpark'){job.continuedAt=q.depth;job.observed=true;drawRate(job);phaseText='V2 · 깊이 '+q.depth+'에서 이어 읽기';text('stage',phaseText);return}
+   if(q.type==='unpark'){job.continuedAt=q.depth;job.observed=true;drawRate(job);phaseText=job.studyVersion+' · 깊이 '+q.depth+'에서 이어 읽기';text('stage',phaseText);return}
    if(q.type==='v2stats'){
      job.v2stats=q;
      if(!q.complete&&!job.complete){
-       phaseText='V2 · 하위 국면 '+q.unique+'곳 검토'+(q.path?.length?' · '+(job.base.length+q.path.length)+'수 '+coord(q.path.at(-1)):'');
+       phaseText=job.studyVersion+' · 하위 국면 '+q.unique+'곳 검토'+(q.path?.length?' · '+(job.base.length+q.path.length)+'수 '+coord(q.path.at(-1)):'');
        text('stage',phaseText);showDescent(q.path||[],phaseText)
      }
      return
@@ -922,7 +929,7 @@ function run(mode,via=[]){
  }
  const request={drill,paired:!!plan.peer,resumeHint:mode==='auto'&&!drill.length&&Array.isArray(row()[8]?.last)?row()[8].last:[],replyCount:settings.replies,unscored:mode==='missing'?unscoredMoves(candidates().values):[],defence:targeted?{pending:defence.pending}:null,proven:mode==='auto'?proofMemory.descendants(job.base):[],threads:plan.main,fast:plan.fast,mode,forced,moves:job.base,via,missing,review,revisit:mode==='auto'&&!via.length?previousFocus():[],rules:ruleData,hash:settings.hash,count:settings.count,learned:settings.learned===true};
  if(v2){
-   request.mode='v2';request.rolling=true;
+   request.mode='v2';request.rolling=true;request.researchControl=studyVersion==='V4'?7:3;
    if(targeted)request.missing=[...new Set([...defence.pending,...request.missing])]
  }
  worker.postMessage(request);
