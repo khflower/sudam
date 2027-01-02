@@ -148,14 +148,28 @@ function priorBranch(id){
  }
  return cue.slice()
 }
-function keepStudy(job){
+// Preserve the latest completed estimates without consuming the saved
+// navigation queue or cancelling the running engine. Never promote a
+// preview to a completed result, even during a file download.
+function checkpointStudy(force=false){
+ const j=active;
+ if(!j||j.mode!=='auto'||!j.observed||j.book!==book||j.complete)return;
+ if(!force&&(!localOK||dirty))return;
+ if(j.flushed&&j.flushed[0]===j.last&&j.flushed[1]===j.peerLast)return;
+ keepStudy(j,true);
+ j.flushed=[j.last,j.peerLast]
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden')checkpointStudy()
+});
+function keepStudy(job,checkpoint=false){
  if(!job||job.mode!=='auto'||job.book!==book||!job.observed||!row(job.root))return;
  const touched=new Set();
  for(const p of [job.last,job.peerLast])if(p?.value?.pv?.length&&!p.value.vct&&!mate(p.value)&&p.value.d>0){
     const changes=[],idx=insertLine(job.root,job.base,p.path,4,changes);
     if(idx>=0){
        for(const c of changes)touched.add(c);
-       const prev=row(idx)[5];
+       const prev=checkedReading(idx);
        if(!prev||!verifiedVct(prev)&&!mate(prev)&&
           (p.value.d>prev.d||p.value.d===prev.d&&p.value.n>prev.n)){
           const pending={...p.value,liveOnly:true,alts:(p.value.alts||[]).map(v=>({...v,liveOnly:true}))};
@@ -171,7 +185,7 @@ function keepStudy(job){
  if(saved?.path?.length&&saved.path.length<=225-job.base.length&&!mate(saved.value))
     row(job.root)[8].last=saved.path.slice();
  if(job.complete)delete row(job.root)[8].last;
- if(job.usedBranch){
+ if(!checkpoint&&job.usedBranch){
    const pool=row(job.root)[8].more||[];
    row(job.root)[8].below=pool.shift()||null;
    row(job.root)[8].more=pool
@@ -213,7 +227,7 @@ function markProvenTree(id,position,lines,touched){
    const idx=parent==null?id:kids(parent).find(k=>row(k)[1]===m);
    if(idx==null)throw Error('검증한 수순을 연결할 수 없습니다.');
    if(!node.pv.length&&!verifyBase(seq))return idx;
-   const prev=row(idx)[5];
+   const prev=checkedReading(idx);
    const item={vct:true,proofVersion:421,vctLoss:node.loss,s:'0',w:node.loss?0:1,
      d:0,t:0,n:0,alts:[],pv:node.pv,saved:idx===id?lines.length:node.kids.size,stamp:Date.now()};
    if(prev&&mate(prev)&&prev.s.startsWith('-')===node.loss&&prev.pv?.[0]!==node.pv[0])item.alts.push({...prev,alts:[]});
@@ -306,21 +320,53 @@ function withScores(prev,value){
  current.past=Array.from(past.values()).filter(x=>mate(x)||guesses++<32);
  return current
 }
+// Imported analysis is optional. Check each distinct line only once
+// against its actual ancestors, including black fouls and game over.
+// Keep the original record and annotations intact when hiding a bad line.
+const examinedRows=new WeakMap();
+function checkedReading(id=book.now){
+ const r=row(id),v=r?.[5];
+ if(!v||!v.foreign&&!v.alts?.some(x=>x.foreign)&&!v.past?.some(x=>x.foreign))return v;
+ const cache=examinedRows.get(r);
+ if(cache?.raw===v)return cache.value;
+ const at=seqOf(id);
+ const legal=x=>{
+   if(!x?.pv?.length)return !x?.foreign&&verifiedVct(x);
+   if(!verifyBase(at))return false;
+   for(let i=0;i<x.pv.length;i++){
+     const m=x.pv[i];
+     if(!Number.isInteger(m)||m<0||m>=225)return false;
+     const terminal=Verify.place(m);
+     if(!terminal)continue;
+     if(i+1!==x.pv.length||terminal!==1&&terminal!==2)return false;
+     if(mate(x)||verifiedVct(x)){
+       const lost=x.vct?x.vctLoss:x.s.startsWith('-');
+       if(terminal!==1+(at.length+Number(lost))%2)return false
+     }
+   }
+   return true
+ };
+ const alts=(v.alts||[]).filter(legal),past=(v.past||[]).filter(legal);
+ const value=legal(v)?{...v,alts,past}:alts.length||past.length?
+   {s:'0',w:.5,d:0,n:0,t:0,pv:[],stamp:v.stamp,alts,past,foreign:true}:null;
+ examinedRows.set(r,{raw:v,value});
+ return value
+}
 const closedReplies=new WeakSet();
 function fromChild(id,checkReply=true){
- if(checkReply&&!verifiedVct(row(id)[5])&&(closedReplies.has(row(id))||row(id)[7]===1)){
+ if(checkReply&&!verifiedVct(checkedReading(id))&&(closedReplies.has(row(id))||row(id)[7]===1)){
    const settled=defenceState(id);
    if(settled?.closed){
      const v=defenceOutcome(settled);
      return {s:'+M500',w:1,pv:[row(id)[1],...v.pv],d:0,n:0,t:0,alts:[],source:'방어 확인',derived:true,forcedChild:true}
    }
  }
- let c=row(id)[5];const m=row(id)[1];
+ let c=checkedReading(id);const m=row(id)[1];
  // A child with a known winning reply is refuted. Stop at that edge:
  // one refuted defence never establishes a forced loss at its parent.
  if(checkReply&&(!mate(c)||c.liveOnly)&&!c?.vct){
    for(const j of kids(id)){
-     const leaf=row(j)[5];
+     const leaf=checkedReading(j);
      if(!(verifiedVct(leaf)&&leaf.vctLoss)&&(!mate(leaf)||!leaf.s.startsWith('-M')))continue;
      const back=fromChild(j,false);
      if(back&&strengthOf(back)>strengthOf(c))c=back;
@@ -337,7 +383,7 @@ function fromChild(id,checkReply=true){
    d:c.d,n:c.n,t:c.t,stamp:c.stamp,foreign:c.foreign,liveOnly:c.liveOnly,source:'다음 국면',derived:true}
 }
 function positionValues(id,savedOnly=false){
- const current=!savedOnly&&id===book.now?probeValue:null,stored=row(id)[5],ev=current||stored,map=new Map();
+ const current=!savedOnly&&id===book.now?probeValue:null,stored=checkedReading(id),ev=current||stored,map=new Map();
  const put=(v,source)=>{
    const m=v?.pv?.[0];
    if(m!=null&&(!map.has(m)||strengthOf(v)>strengthOf(map.get(m))))map.set(m,{...v,source})
@@ -396,7 +442,8 @@ function defenceMeter(d){
  row.title=defenceReason(d)
 }
 function candidates(){
- const stored=row()[5],ev=strengthOf(stored)>strengthOf(probeValue)?stored:probeValue||stored,values=positionValues(book.now);
+ if(over)return {main:null,values:[]};
+ const stored=checkedReading(),ev=strengthOf(stored)>strengthOf(probeValue)?stored:probeValue||stored,values=positionValues(book.now);
  const defence=defenceState();
  if(defence?.closed&&!verifiedVct(ev))return {main:defenceOutcome(defence),values:positionValues(book.now,true)};
  const forced=values.find(x=>provenWin(x)&&!marks[x.pv[0]]);
@@ -419,7 +466,7 @@ function candidates(){
  return {main:refuted?null:first,values,refuted}
 }
 function recordAt(id,x){
- const r=row(id),prev=r[5];
+ const r=row(id),prev=checkedReading(id);
  const measure=v=>v?.pv?.length&&!v.vct&&!v.partial&&!mate(v)&&Number.isFinite(v.d)&&v.d>0;
  const better=(u,v)=>!measure(v)||u.d>v.d||u.d===v.d&&u.n>v.n;
  // A low-depth preview can be displayed while it is running, but it
@@ -527,14 +574,14 @@ function renderAnalysis(){
  const pct=ev?100*(turn()?1-ev.w:ev.w):50;
  $('bar').firstElementChild.style.width=pct+'%';
  text('work',ev?.closure?'':ev?.backed?'하위 수순에서 확인':ev?(ev.vct?(ev.partial?'대표 수순':'트리 확인'):(ev.d?'깊이 '+ev.d+' · ':'')+Intl.NumberFormat('ko-KR',{notation:'compact'}).format(ev.n||0)+' 노드'):'');
- text('stage',ev?.closure?state:phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
+ text('stage',over?'대국 종료':!busy&&row()[5]?.foreign&&!checkedReading()?'규칙에 맞지 않는 평가 수순 제외':ev?.closure?state:phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
  $('auto').disabled=!!over||!moves.length;$('auto').hidden=busy;
  for(let k of ['replies','vct'])$(k).disabled=busy||!!over||!moves.length;
  $('stop').hidden=!busy;$('line').disabled=!ev?.pv?.length;
- const previous=book.now?row(row()[0])[5]:null;
+ const previous=book.now?checkedReading(row()[0]):null;
  const last=moves.at(-1);
  const signal=previous&&[previous,...previous.alts||[],...previous.past||[]].find(x=>mate(x)&&!x.partial&&x.pv?.[0]===last);
- $('priorResult').hidden=!signal||mate(ev)||!!ev?.vct;
+ $('priorResult').hidden=!!over||!signal||mate(ev)||!!ev?.vct;
  if(!$('priorResult').hidden)text('priorResult','앞 국면에서 '+coord(last)+' '+scoreText(signal,false,1-turn())+' · 이 자리의 평가는 별도입니다.');
  const deep=row()[8]?.deep;
  if($('priorResult').hidden&&deep&&deep.pv?.length&&deep.d>(ev?.d||0)&&!mate(ev)&&!ev?.vct&&!over){
@@ -607,7 +654,7 @@ function previousFocus(){
  // Coordinate hints only. Re-check a nearby decision before pursuing a remote line.
  const start=moves.length,queue=[book.now];let best=[],rank=-1;
  for(let k=0;k<queue.length&&k<12000;k++){
-   const j=queue[k],ev=row(j)[5],p=path(j).length-start;
+   const j=queue[k],ev=checkedReading(j),p=path(j).length-start;
    if(p>20)continue;
    if(p&&(mate(ev)||ev?.vct)){
     const score=(p===1&&ev.s.startsWith('-M')?100:0)+(p===1?30:0)-p;
@@ -691,15 +738,15 @@ function run(mode,via=[]){
  if(over||!verifyBase(moves))return notice('대국이 끝났거나 금수인 국면입니다.');
  stopRun();marker=null;$('mark').setAttribute('aria-pressed',false);
  const defence=mode==='auto'&&!via.length?defenceState():null;
- if(defence?.closed&&!verifiedVct(row()[5])){if(row()[7]!==1){row()[7]=1;persist([book.now],false)}phaseText=defenceReason(defence);probeValue=null;renderAnalysis();draw();return}
+ if(defence?.closed&&!verifiedVct(checkedReading())){if(row()[7]!==1){row()[7]=1;persist([book.now],false)}phaseText=defenceReason(defence);probeValue=null;renderAnalysis();draw();return}
  if(mode==='auto'&&!via.length&&candidates().main?.forcedChild){
    phaseText='응수 전체 확인 · 추가 탐색 없음';probeValue=null;renderAnalysis();draw();return
  }
- if(mode==='auto'&&!via.length&&verifiedVct(row()[5])&&proofMemory.get(moves)?.loss===row()[5].vctLoss){
+ if(mode==='auto'&&!via.length&&verifiedVct(checkedReading())&&proofMemory.get(moves)?.loss===row()[5].vctLoss){
    phaseText='Quintet 검증 결과 재사용 · 추가 탐색 없음';probeValue=null;
    renderAnalysis();draw();return
  }
- const targeted=defence?.lost.length>0&&!mate(row()[5])&&!verifiedVct(row()[5]);
+ const targeted=defence?.lost.length>0&&!mate(checkedReading())&&!verifiedVct(checkedReading());
  const focus=candidates().main;
  const review=mate(focus)&&focus.s.startsWith('+M')?focus.pv.slice(0,12):[];
  const plan=threadPlan(!targeted&&mode==='auto'&&settings.parallel&&!via.length&&!review.length,mode==='vct');
@@ -707,7 +754,13 @@ function run(mode,via=[]){
  const worker=mode==='auto'?leaseStudy('main',plan):new Worker('__WORKER__'),job=active={worker,book,hw:{},mode,defence, targeted,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set(),scores:new Map(),tested:new Set()};
  busy=true;clockStart=Date.now();phaseText='분석 준비 중';showDescent([],phaseText);$('progressRow').hidden=true;renderAnalysis();
  function tick(){drawRate(job);const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.peer&&job.peerPoint!=null?coord(job.peerPoint)+' · ':'')+(job.studied?job.studied+'곳 · ':'')+(job.backed?'역산 '+job.backed+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
- tick();watch=setInterval(tick,1000);if(defence?.lost.length)defenceMeter(defence);
+ let lastWrite=performance.now();
+ tick();watch=setInterval(()=>{
+   tick();
+   if(performance.now()-lastWrite>=30000){
+     lastWrite=performance.now();checkpointStudy()
+   }
+ },1000);if(defence?.lost.length)defenceMeter(defence);
  function recover(){
     if(singlePage||job.complete||mode==='vct')return false;
     singlePage=true;stopRun();closeStudies();notice('호환 모드로 분석을 다시 시작합니다.');run(mode,via);return true
@@ -765,7 +818,7 @@ function run(mode,via=[]){
     }
     if(q.type==='coverage'){phaseText='방어 후보 '+q.count+'개 확인';return}
     if(q.type==='live'){
-     if(atRoot&&verifiedVct(row()[5])&&proofMemory.get(job.base))return;
+     if(atRoot&&verifiedVct(checkedReading())&&proofMemory.get(job.base))return;
      // A completed loss at a child may be visible when the user immediately goes back.
      if(!atRoot&&mate(q.value)){
        const touched=[],j=insertLine(job.root,job.base,p,4,touched);
@@ -793,7 +846,7 @@ function run(mode,via=[]){
        }
       }
       if(!ok)return;
-      let v=row(id)[5];
+      let v=checkedReading(id);
       if(q.checked&&ok===q.lines.length&&!q.partial){
          job.proofs=(job.proofs||0)+markProvenTree(id,full,fullLines,touched)
       }else if(q.checked&&ok===q.lines.length){
@@ -805,7 +858,7 @@ function run(mode,via=[]){
       job.lines+=ok
     }else if(q.type==='sample'){
       if(q.value.backed)job.backed=(job.backed||0)+1;else job.studied++;
-      const v={...storedScore(q.value),stamp:Date.now()},prev=row(id)[5];
+      const v={...storedScore(q.value),stamp:Date.now()},prev=checkedReading(id);
       if(!v.vct||!verifiedVct(prev))recordAt(id,v);
       if(v.vct&&proofMemory.get(full)?.loss===v.vctLoss)row(id)[6]=proofBinding(full,v);
       {
@@ -822,12 +875,12 @@ function run(mode,via=[]){
     persist([...new Set([...touched,id])]);branches();renderAnalysis();draw();
     if(job.defence&&active===job){
       const d=defenceState();
-      if(d?.closed&&!verifiedVct(row()[5])){
+      if(d?.closed&&!verifiedVct(checkedReading())){
         job.complete=true;row()[7]=1;persist([book.now],false);stopRun(defenceReason(d));return
       }
       if(d?.lost.length&&!job.complete){
         defenceMeter(d);
-        if(!job.targeted&&d.lost.length>=2&&d.pending.length<=d.lost.length&&!mate(row()[5])&&!verifiedVct(row()[5])){
+        if(!job.targeted&&d.lost.length>=2&&d.pending.length<=d.lost.length&&!mate(checkedReading())&&!verifiedVct(checkedReading())){
           stopRun();run('auto');return
         }
       }
@@ -1063,10 +1116,10 @@ function viewLine(x){
 }
 function showHistory(){
  dialog('연구 기록','<p>각 국면에서 마지막으로 저장한 결과입니다. 항목을 누르면 해당 분기로 이동합니다.</p><div id="records"></div><button id="moreRows" hidden>더 보기</button>');
- const rows=[];book.rows.forEach((r,i)=>{if(r[5])rows.push(i)});rows.sort((a,b)=>row(b)[5].stamp-row(a)[5].stamp);
+ const rows=[];book.rows.forEach((r,i)=>{if(r[5]&&checkedReading(i))rows.push(i)});rows.sort((a,b)=>row(b)[5].stamp-row(a)[5].stamp);
  const body=$('records');if(!rows.length)body.textContent='분석한 국면이 없습니다.';
  const more=()=>{for(let i of rows.splice(0,40)){
-   const v=row(i)[5],a=seqOf(i);
+   const v=checkedReading(i),a=seqOf(i);
    const label=a.length+'수 '+(a.length?coord(a.at(-1)):'시작')+' · '+scoreText(v,false,a.length%2);
    const sub=(v.saved?v.saved+'개 수순 · ':'')+a.slice(-6).map(coord).join(' ')+' → '+v.pv.slice(0,4).map(coord).join(' ');
    item(body,label,sub,()=>{$('modal').close();stopRun();jump(i)})

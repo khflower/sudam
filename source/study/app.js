@@ -171,6 +171,36 @@ $('title').oninput=()=>{book.title=$('title').value.trim()||'새 연구';persist
 $('title').onblur=()=>{$('title').value=book.title};
 $('title').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.target.blur()};
 $('fav').onclick=()=>{book.fav=!book.fav;headers();persist()};
+// A first move can be present both in the visible tree and in one of
+// several saved PVs. Prune only paths crossing the removed edge. A copy
+// of a losing alternative is not by itself a loss for the whole node.
+function pruneLinks(removed,remap,rows){
+ const ids=[0,...path(removed)],seq=ids.slice(1).map(id=>row(id)[1]);
+ for(let d=0;d<seq.length;d++){
+   const r=rows[remap[ids[d]]],len=seq.length-d;
+   const crosses=p=>Array.isArray(p)&&p.length>=len&&seq.slice(d).every((x,i)=>x===p[i]);
+   const v=r[5];
+   if(v){
+     const alts=(v.alts||[]).filter(x=>!crosses(x.pv));
+     const past=(v.past||[]).filter(x=>!crosses(x.pv));
+     const proofPath=v.vct&&ids.slice(d+1).every(j=>row(j)[6]||row(j)[4]===3);
+     if(crosses(v.pv)||proofPath){
+       r[5]=alts.length||past.length?{s:'0',w:.5,n:0,d:0,t:0,pv:[],alts,past}:null;
+       r[6]=null
+     }else if(alts.length!==(v.alts||[]).length||past.length!==(v.past||[]).length){
+       r[5]={...v,alts,past}
+     }
+   }
+   if(r[7])r[7]=null;
+   if(!r[8])continue;
+   const h={...r[8]};
+   if(crosses(h.deep?.pv))delete h.deep;
+   if(crosses(h.last))delete h.last;
+   const pool=[h.below,...h.more||[]].filter(a=>Array.isArray(a)&&!crosses(a));
+   h.below=pool.shift()||null;h.more=pool;
+   r[8]=h
+ }
+}
 async function erase(id,durable=false){
  stopRun();closeStudies();
  const gone=new Set([id]),remap=[],rows=[];
@@ -179,12 +209,13 @@ async function erase(id,durable=false){
    if(gone.has(i)||gone.has(r[0])){gone.add(i);continue}
    remap[i]=rows.length;rows.push([i?remap[r[0]]:-1,...r.slice(1)])
  }
+ if(row(id)[4]!==1)pruneLinks(id,remap,rows);
  const current=gone.has(book.now)?row(id)[0]:book.now;
  if(durable){
    const next={...book,rows,now:remap[current],date:Date.now()};
    await Store.save(next,null);book=next
  }else{book.rows=rows;book.now=remap[current];persist(null)}
- pinned=null;indexTree();refresh();backupNotice()
+ pinned=null;indexTree();loadLocalProofs();phaseText="";refresh();backupNotice()
 }
 __BOARD__
 function drawBadges(){

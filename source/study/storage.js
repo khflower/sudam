@@ -14,7 +14,16 @@ const Store=(()=>{
   })
  }
  function meta(b){const {rows,...m}=b;return {...m,count:rows.length}}
+ // Old local copies use the same compact rows as a downloaded file.
+ // Absent text and source fields in those rows are valid defaults.
+ function expand(r){
+   if(!Array.isArray(r))return;
+   if(r[2]===undefined)r[2]='';
+   if(r[3]===undefined)r[3]='';
+   if(r[4]===undefined)r[4]=0
+ }
  function fresh(v={}){
+  if(v.rows)for(const r of v.rows)if(r?.length<5)expand(r);
   return {...v,id:crypto.randomUUID(),v:0,title:v.title||'새 연구',folder:v.folder||'',fav:!!v.fav,
     now:v.now||0,rows:v.rows||[[-1,-1,'','',0]],date:Date.now()}
  }
@@ -28,6 +37,46 @@ const Store=(()=>{
  // reached IndexedDB. Never repair those records in place or flatten a
  // missing chunk into the next chunk's position.
  const committedRows=new WeakMap();
+ // Chunk counts alone cannot certify the links. Before restoring a
+ // cursor, reject cycles, duplicate edges and repeated stones. Two
+ // 32-bit links per row avoid a full board allocation per position.
+ const cell=m=>Number.isInteger(m)&&m>=0&&m<225;
+ const line=a=>Array.isArray(a)&&a.length<=225&&a.every(cell);
+ const reading=v=>!!v&&typeof v.s==='string'&&/^(?:[+-]?M\d{1,3}|-?\d{1,6})$/.test(v.s)&&line(v.pv);
+ const evaluation=v=>v==null||reading(v)&&[v.alts,v.past].every(a=>a==null||Array.isArray(a)&&a.every(reading));
+ const usableHint=h=>!h||typeof h==='object'&&(!h.last||line(h.last))&&(!h.below||line(h.below))&&
+   (!h.more||Array.isArray(h.more)&&h.more.every(line))&&(!h.deep||reading(h.deep));
+ function connects(rows,now){
+   const n=rows.length;
+   if(!n||!Number.isInteger(now)||now<0||now>=n)return false;
+   const head=new Int32Array(n),next=new Int32Array(n);
+   for(let i=0;i<n;i++){
+     const r=rows[i];
+     if(r?.length<5)expand(r);
+     if(!Array.isArray(r)||typeof r[2]!=='string'||typeof r[3]!=='string'||!evaluation(r[5])||!usableHint(r[8]))return false;
+     const p=r[0],m=r[1];
+     if(!i){if(p!==-1||m!==-1)return false;continue}
+     if(!Number.isInteger(p)||p<0||p>=i||!cell(m))return false;
+     next[i]=head[p];head[p]=i
+   }
+   const seen=new Int32Array(225),occupied=new Uint8Array(225);
+   function visit(p){
+     for(let i=head[p];i;i=next[i]){
+       const m=rows[i][1];
+       if(seen[m]===p+1||occupied[m])return false;
+       seen[m]=p+1
+     }
+     for(let i=head[p];i;i=next[i]){
+       const m=rows[i][1];
+       occupied[m]=1;
+       if(!visit(i))return false;
+       occupied[m]=0
+     }
+     return true
+   }
+   return visit(0)
+ }
+
  function salvage(header,keys,parts){
    const rows=[],remap=[],pathMask=[],used=[];
    for(let i=0;i<parts.length;i++){
@@ -37,7 +86,10 @@ const Store=(()=>{
        const old=c*CHUNK+j,r=part[j];
        if(!Array.isArray(r))continue;
        const [parent,m,note='',tag='']=r;
-       if(typeof note!=='string'||typeof tag!=='string')continue;
+       r[2]=typeof note==='string'?note:'';
+       r[3]=typeof tag==='string'?tag:'';
+       if(!evaluation(r[5])){r[5]=null;r[6]=null;r[7]=null}
+       if(!usableHint(r[8]))r[8]=null;
        if(old===0){
          if(parent!==-1||m!==-1)continue;
          remap[0]=0;pathMask[0]=0n;rows.push(r);continue
@@ -53,7 +105,7 @@ const Store=(()=>{
      }
    }
    if(!rows.length||rows.length===1&&header.count>1&&!rows[0][2])return;
-   return {rows,now:remap[header.now]??0}
+   return {rows,now:Number.isInteger(remap[header.now])?remap[header.now]:0}
  }
  async function load(id){
   await chain;
@@ -64,7 +116,10 @@ const Store=(()=>{
   const intact=h.count>0&&parts.length===Math.ceil(h.count/CHUNK)&&
     parts.every((v,i)=>keys.result[i][1]===i&&Array.isArray(v)&&v.length===Math.min(CHUNK,h.count-i*CHUNK));
   if(intact){
-    const b={...h,rows:parts.flat()};committedRows.set(b,b.rows.length);return b
+    const b={...h,rows:parts.flat()};
+    if(b.id===id&&Number.isSafeInteger(b.v)&&b.v>0&&connects(b.rows,b.now)){
+      committedRows.set(b,b.rows.length);return b
+    }
   }
   let safe=salvage(h,keys.result,parts),previous=false;
   if(!safe){
