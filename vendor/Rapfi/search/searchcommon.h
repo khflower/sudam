@@ -139,6 +139,11 @@ struct SearchOptions
 
     /// MultiPV mode, normally set to 1
     uint16_t multiPV = 1;
+    // Sudam V2 2027-01-02. Local to a single study search.
+    int sudamStudy = 0;
+    std::vector<Pos> sudamLine;
+    uint16_t sudamCount = 3;
+    std::vector<Pos> sudamHints;
     /// Playing strength control (0~100, 100 for maximum strength level)
     uint16_t strengthLevel = 100;
     /// Balance mode (default is BALANCE_NONE)

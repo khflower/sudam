@@ -212,6 +212,12 @@ void SearchContext::checkExit(uint32_t elapsedCalls)
     if (inPonder.load(std::memory_order_relaxed))
         return;
 
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+    // Sudam Research V2. This routine is called by the main AB search.
+    // Publish the exact owner count for fixed-node measurements.
+    if (options.maxNodes && engine->size() == 1 && engine->main()->privateNodes != 0)
+        engine->main()->publishNodes();
+#endif
     // Check if we have reached node/time limits
     if (options.maxNodes && engine->nodesSearched() >= options.maxNodes
         || options.timeLimit && engine->searcher()->checkTimeupCondition(timectl)) {

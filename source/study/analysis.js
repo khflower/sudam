@@ -53,13 +53,13 @@ function leaseStudy(role,plan){
  const n=plan[role];
  if(!canShare||singlePage||!n)return new Worker('__WORKER__');
  const peer=role==='peer',position=peer?moves.join(','):'';
- const key=[book.id,n,plan.fast,peer?Math.min(32,settings.hash):settings.hash].join('/');
+ const key=[book.id,n,plan.fast,plan.v2?'v2':'v1',peer&&!plan.v2?Math.min(32,settings.hash):settings.hash].join('/');
  let owner=peer?selectFocus(key,position):studySessions.get(role);
  if(owner&&owner.key!==key){
    freeFocus(owner);studySessions.delete(role);owner=null
  }
  if(!owner){
-   owner={key,worker:new Worker('__WORKER__'),gate:peer?new Int32Array(new SharedArrayBuffer(24)):null};
+   owner={key,worker:new Worker('__WORKER__'),gate:peer?new Int32Array(new SharedArrayBuffer(56*4)):null};
    studySessions.set(role,owner)
  }
  const w=owner.worker,g=owner.gate;
@@ -71,7 +71,7 @@ function leaseStudy(role,plan){
    postMessage(q){
      if(closed)return;
      if(peer){
-       const direct=q.mode==='single'&&q.moves.join(',')===position;
+       const direct=(q.mode==='single'||q.mode==='v2')&&q.moves.join(',')===position;
        const forced=q.mode==='challenge'&&q.forcedPoint===q.moves.at(-1)&&q.moves.slice(0,-1).join(',')===position;
        canPark=q.rolling&&(direct||forced);focusMode=q.mode;
        if(held){
@@ -81,10 +81,18 @@ function leaseStudy(role,plan){
             // count and memory configuration. No board or score is sent.
             lease.onmessage?.({target:lease,data:hw});
             lease.onmessage?.({target:lease,data:{type:'unpark',ticket,depth:live.d,nodes:live.n}});
+            // Resume the same main stack. A helper can visit the newly
+            // selected descendant without discarding that stack.
+            if(q.mode==='v2'&&q.drill?.length&&q.drill.length<=48&&
+               q.drill.every(m=>Number.isInteger(m)&&m>=0&&m<225)&&
+               Atomics.compareExchange(g,6,0,-1)===0){
+               q.drill.forEach((m,i)=>Atomics.store(g,8+i,m));
+               Atomics.store(g,6,q.drill.length)
+            }
             wakeGate(g);
             return
           }
-          Atomics.store(signal,0,1);wakeGate(g);held=null;live=hw=null;
+          Atomics.store(signal,0,1);Atomics.store(g,6,0);wakeGate(g);held=null;live=hw=null;
           signal=new Int32Array(new SharedArrayBuffer(8));ticket=++turnSerial
        }
      }
@@ -103,8 +111,8 @@ function leaseStudy(role,plan){
      // it retire normally. Never deliver a result to a different board.
      w.onmessage=e=>{
        if(e.data.ticket!==ticket||!owner.held)return;
-       if(e.data.type==='live'){owner.held.live=e.data.value;return}
-       if(['error','done','available','sample'].includes(e.data.type))forgetFocus(owner)
+       if(e.data.type==='live'&&!e.data.path?.length){owner.held.live=e.data.value;return}
+       if(['error','done','available'].includes(e.data.type)||e.data.type==='sample'&&!e.data.path?.length)forgetFocus(owner)
      };
      w.onerror=e=>{e.preventDefault();forgetFocus(owner)};
      return true
@@ -112,7 +120,7 @@ function leaseStudy(role,plan){
    terminate(){
      if(closed)return;
      closed=true;Atomics.store(signal,0,1);
-     if(g)wakeGate(g);
+     if(g){Atomics.store(g,6,0);wakeGate(g)}
      w.postMessage({mode:'detach',ticket});
      lease.onmessage=lease.onerror=null;
    },
@@ -123,8 +131,8 @@ function leaseStudy(role,plan){
    if(e.data.type==='error')studySessions.delete(role);
    if(peer){
      if(e.data.type==='hardware')hw=e.data;
-     if(e.data.type==='live')live=e.data.value;
-     if(e.data.type==='sample'||e.data.type==='done')canPark=false
+     if(e.data.type==='live'&&!e.data.path?.length)live=e.data.value;
+     if(e.data.type==='sample'&&!e.data.path?.length||e.data.type==='done')canPark=false
    }
    lease.onmessage?.({target:lease,data:e.data});
    if(e.data.type==='error')w.terminate()
@@ -284,7 +292,7 @@ function drawRate(job){
  if(!count)return;
  const hint=running.map(v=>v.threads+'스레드 · '+v.hardware).join(' / ');
  const speed=nps>0?'초당 '+(nps>=10000?(nps/10000).toFixed(1)+'만':Math.round(nps).toLocaleString('ko-KR'))+' 노드':'탐색 준비 중';
- text('cpuCount',count+'스레드'+(job.restarting?' · 집중 탐색 복구 중':b?' · 병행':job.focusUnavailable?' · 단독':'')+(job.continuedAt?' · 깊이 '+job.continuedAt+'에서 이어 읽기':job.reused?' · 기록 재사용':''));
+ text('cpuCount',count+'스레드'+(job.v2?' · 자동 연구 V2':job.restarting?' · 집중 탐색 복구 중':b?' · 병행':job.focusUnavailable?' · 단독':'')+(job.continuedAt?' · 깊이 '+job.continuedAt+'에서 이어 읽기':job.reused?' · 기록 재사용':''));
  text('nps',speed);
  engine.title=hint+' · 최근 탐색 속도의 합계'+(job.lastPeerIssue?' · 직전 보조 엔진 응답 '+job.lastPeerIssue:'')
 }
@@ -575,6 +583,9 @@ function renderAnalysis(){
  $('bar').firstElementChild.style.width=pct+'%';
  text('work',ev?.closure?'':ev?.backed?'하위 수순에서 확인':ev?(ev.vct?(ev.partial?'대표 수순':'트리 확인'):(ev.d?'깊이 '+ev.d+' · ':'')+Intl.NumberFormat('ko-KR',{notation:'compact'}).format(ev.n||0)+' 노드'):'');
  text('stage',over?'대국 종료':!busy&&row()[5]?.foreign&&!checkedReading()?'규칙에 맞지 않는 평가 수순 제외':ev?.closure?state:phaseText||(!moves.length?'첫 수를 놓거나 수순을 불러오세요.':state));$('pin').disabled=!moves.length;
+ const v2Ready=settings.parallel&&settings.studyV2!==false&&canShare&&!singlePage&&threadPlan(false).main>=2;
+ const action=$('auto').querySelector('.studyMode');
+ if(action)action.textContent=v2Ready?'자동 연구 V2':'자동 연구';
  $('auto').disabled=!!over||!moves.length;$('auto').hidden=busy;
  for(let k of ['replies','vct'])$(k).disabled=busy||!!over||!moves.length;
  $('stop').hidden=!busy;$('line').disabled=!ev?.pv?.length;
@@ -678,7 +689,8 @@ function stopRun(reason){
  if(!active)return;
  keepStudy(active);
  if(active.mode==='auto'&&!active.complete&&!reason&&active.peer?.park?.())active.peer=null;
- $('defences').hidden=true;$('descent').hidden=true;$('progressRow').hidden=true;releasePeer(active);active.worker.terminate();active=null;busy=false;clearInterval(watch);text('clock','');$('runtime').hidden=true;
+ const held=active.v2&&!active.complete&&!reason&&active.worker.park?.();
+ $('defences').hidden=true;$('descent').hidden=true;$('progressRow').hidden=true;releasePeer(active);if(!held)active.worker.terminate();active=null;busy=false;clearInterval(watch);text('clock','');$('runtime').hidden=true;
  phaseText=reason||'분석 멈춤 · 현재까지의 결과 보존';probeValue=null;
  if(book){renderAnalysis();branches();draw()}
 }
@@ -751,9 +763,11 @@ function run(mode,via=[]){
  const review=mate(focus)&&focus.s.startsWith('+M')?focus.pv.slice(0,12):[];
  const plan=threadPlan(!targeted&&mode==='auto'&&settings.parallel&&!via.length&&!review.length,mode==='vct');
  const drill=mode==='auto'&&!targeted&&!via.length&&!review.length?priorBranch(book.now):[];
- const worker=mode==='auto'?leaseStudy('main',plan):new Worker('__WORKER__'),job=active={worker,book,hw:{},mode,defence, targeted,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set(),scores:new Map(),tested:new Set()};
+ const v2=!!(mode==='auto'&&!via.length&&settings.parallel&&settings.studyV2!==false&&canShare&&!singlePage&&plan.main+plan.peer>=2);
+ if(v2){plan.main+=plan.peer;plan.peer=0;plan.v2=true}
+ const worker=v2?leaseStudy('peer',{...plan,peer:plan.main}):mode==='auto'?leaseStudy('main',plan):new Worker('__WORKER__'),job=active={worker,book,hw:{},mode,v2,defence, targeted,root:book.now,base:moves.slice(),studied:0,lines:0,refuted:new Set(),scores:new Map(),tested:new Set()};
  busy=true;clockStart=Date.now();phaseText='분석 준비 중';showDescent([],phaseText);$('progressRow').hidden=true;renderAnalysis();
- function tick(){drawRate(job);const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.peer&&job.peerPoint!=null?coord(job.peerPoint)+' · ':'')+(job.studied?job.studied+'곳 · ':'')+(job.backed?'역산 '+job.backed+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
+ function tick(){drawRate(job);const d=Math.floor((Date.now()-clockStart)/1000);text('clock',(job.peer&&job.peerPoint!=null?coord(job.peerPoint)+' · ':'')+(job.v2stats?.unique?job.v2stats.unique+'곳 · ':job.studied?job.studied+'곳 · ':'')+(job.backed?'역산 '+job.backed+'곳 · ':'')+Math.floor(d/60)+'분 '+d%60+'초')}
  let lastWrite=performance.now();
  tick();watch=setInterval(()=>{
    tick();
@@ -773,13 +787,22 @@ function run(mode,via=[]){
      if(q.type==='hardware')job.startFocus?.();
      return
    }
+   if(q.type==='unpark'){job.continuedAt=q.depth;job.observed=true;drawRate(job);phaseText='V2 · 깊이 '+q.depth+'에서 이어 읽기';text('stage',phaseText);return}
+   if(q.type==='v2stats'){
+     job.v2stats=q;
+     if(!q.complete&&!job.complete){
+       phaseText='V2 · 하위 국면 '+q.unique+'곳 검토'+(q.path?.length?' · '+(job.base.length+q.path.length)+'수 '+coord(q.path.at(-1)):'');
+       text('stage',phaseText);showDescent(q.path||[],phaseText)
+     }
+     return
+   }
    if(q.type==='handover'){job.reused=q.reused;drawRate(job);return}
    if(q.type==='itinerary'){job.continued=true;return}
    if(q.type==='joined'){job.usedBranch=true;job.handoff=q.from;return}
    if(q.type==='sample'||q.type==='proof'||q.type==='live'){
     job.observed=true;
-    if(q.type==='live')job.last={value:q.value,path:q.path||[]};
-    else if(q.type==='sample')job.last=null
+    if(q.type==='live'&&(!job.v2||!q.path?.length))job.last={value:q.value,path:q.path||[]};
+    else if(q.type==='sample'&&(!job.v2||!q.path?.length))job.last=null
    }
    if(q.type==='evidence'){job.evidence=q;return}
    try{
@@ -802,7 +825,7 @@ function run(mode,via=[]){
       if(job.peer&&job.peek)job.refocus?.(job.peek);
       return
     }
-    if(q.type==='sample'&&mode==='auto')refreshContenders(job,p,q.value);
+    if(q.type==='sample'&&mode==='auto'&&!job.v2)refreshContenders(job,p,q.value);
     if((atRoot&&((q.type==='sample'&&mate(q.value))||(q.type==='proof'&&q.checked)))||
        (p.length===1&&q.type==='sample'&&mate(q.value)&&q.value.s.startsWith('-M'))){
       job.complete=true;$('defences').hidden=true;$('progressRow').hidden=true;releasePeer(job)
@@ -813,7 +836,7 @@ function run(mode,via=[]){
     }
     if(q.type==='error'){if(q.mt&&recover())return;stopRun('분석 중단');return notice(q.reason)}
     if(q.type==='done'){
-      const label=q.reason+(job.backed?' · 역산 '+job.backed+'곳':'')+(job.proofs?' · Quintet '+job.proofs+'곳':'');
+      const label=q.reason+(job.v2stats?.unique?' · 분기 '+job.v2stats.unique+'곳':'')+(job.backed?' · 역산 '+job.backed+'곳':'')+(job.proofs?' · Quintet '+job.proofs+'곳':'');
       stopRun((job.partial?'일부 수순 미검증 · 확인된 수만 저장':label)+(q.proofHits?' · '+q.proofHits+'회 재사용':''));return
     }
     if(q.type==='coverage'){phaseText='방어 후보 '+q.count+'개 확인';return}
@@ -880,7 +903,7 @@ function run(mode,via=[]){
       }
       if(d?.lost.length&&!job.complete){
         defenceMeter(d);
-        if(!job.targeted&&d.lost.length>=2&&d.pending.length<=d.lost.length&&!mate(checkedReading())&&!verifiedVct(checkedReading())){
+        if(!job.v2&&!job.targeted&&d.lost.length>=2&&d.pending.length<=d.lost.length&&!mate(checkedReading())&&!verifiedVct(checkedReading())){
           stopRun();run('auto');return
         }
       }
@@ -890,7 +913,7 @@ function run(mode,via=[]){
  const evaluated=new Set(candidates().values.map(v=>v.pv[0]));
  const missing=kids().filter(i=>row(i)[4]!==1&&!evaluated.has(row(i)[1])).map(i=>row(i)[1]).slice(0,8);
  const forced=[];
- if(mode==='auto'){
+ if(mode==='auto'&&!v2){
    const used=new Set(job.base);
    for(let m=0;m<225;m++)if(!used.has(m)&&hasFour(job.base,m)){
      const b=onlyBlock(job.base.concat(m));
@@ -898,6 +921,10 @@ function run(mode,via=[]){
    }
  }
  const request={drill,paired:!!plan.peer,resumeHint:mode==='auto'&&!drill.length&&Array.isArray(row()[8]?.last)?row()[8].last:[],replyCount:settings.replies,unscored:mode==='missing'?unscoredMoves(candidates().values):[],defence:targeted?{pending:defence.pending}:null,proven:mode==='auto'?proofMemory.descendants(job.base):[],threads:plan.main,fast:plan.fast,mode,forced,moves:job.base,via,missing,review,revisit:mode==='auto'&&!via.length?previousFocus():[],rules:ruleData,hash:settings.hash,count:settings.count,learned:settings.learned===true};
+ if(v2){
+   request.mode='v2';request.rolling=true;
+   if(targeted)request.missing=[...new Set([...defence.pending,...request.missing])]
+ }
  worker.postMessage(request);
  // A second, independent search stays at the original board. A branch score,
  // an isolated live mate or an error must never interrupt the main search.

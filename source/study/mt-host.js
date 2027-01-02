@@ -32,6 +32,7 @@ if(globalThis.name!=='em-pthread'){
  function onText(s){
    if(!active)return;
    if(/^ERROR|^UNKNOWN|failed to load|evaluator disabled/i.test(s))return fail(s);
+   if(s.startsWith('MESSAGE SUDAM2 ')){output(s+'\n');return}
    if(s.startsWith('INFO ')){
      pending+=s+'\n';
      if(s==='INFO PV DONE'){output(pending);pending=''}

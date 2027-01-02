@@ -123,6 +123,16 @@ public:
 
     /// Nodes count searched by this thread
     std::atomic<uint64_t> numNodes;
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+    // Sudam Research V2. Only the owner writes or reads privateNodes.
+    // All cross-thread samples use the published atomic value.
+    uint64_t privateNodes = 0;
+    void publishNodes() { numNodes.store(privateNodes, std::memory_order_relaxed); }
+    uint64_t localCount() const { return privateNodes; }
+#else
+    void publishNodes() {}
+    uint64_t localCount() const { return numNodes.load(std::memory_order_relaxed); }
+#endif
     /// Maximum depth reached by this thread
     int selDepth;
 };

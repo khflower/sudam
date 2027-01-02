@@ -15,8 +15,195 @@ function cell(s){
  const [x,y]=s.split(',').map(Number);return Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<15&&y<15?x+15*y:-1
 }
 const phase=(name,path=[])=>say('phase',{name,path});
+// Research V2. One unrestricted iterative deepening search owns all
+// engine threads and one transposition table. Study work is performed
+// between iterations of a small number of helpers, on their local boards.
+// Only root iterations or independently checked proofs can decide the game.
+let sessionV2=null;
+function studyController(request){
+ const suggestions=new Map(),observations=new Map();
+ const used=new Set(),checked=new Set(),root=base.slice();
+ let stable=null,streak=0,decided=null,emitted=0,ts=-5000,visits=0;
+ let proofTime=0;
+ const origin=performance.now();
+ const key=p=>VctProof.key(root.concat(p));
+ const point=()=>performance.now()-origin;
+ const proofCache=branchResults(root,key,R,(path,value)=>{
+    if(!path.length)lock(value);
+    else say('sample',{path,value,label:'확인한 하위 국면에서 역산'})
+ });
+ function lock(value){
+   if(decided||!value?.pv?.length||!isMate(value.s)||value.liveOnly||value.partial)return;
+   if(!valid([],value))return;
+   decided={...value,alts:[]};
+   if(info?.serial)mtHost.postMessage({settle:info.serial})
+ }
+ function valid(p,v){
+   if(p.length+root.length+v.pv.length>225||!v.pv.length)return false;
+   if(prefix(p).length!==p.length)return false;
+   for(let i=0;i<v.pv.length;i++){
+     const m=v.pv[i];if(!Number.isInteger(m)||m<0||m>=225)return false;
+     const r=R.place(m);if(!r)continue;
+     if((r!==1&&r!==2)||i!==v.pv.length-1)return false;
+     if(isMate(v.s)&&r!==1+(root.length+p.length+Number(v.s.startsWith('-')))%2)return false;
+   }
+   return true
+ }
+ // No engine estimate, policy suggestion or saved book label enters this call.
+ function verify(p,depth=8,quota=1900){
+   if(decided||root.length+p.length>222||!Q||proofTime>35+point()*.022)return false;
+   if(prefix(p).length!==p.length)return false;
+   const board=root.concat(p),k=key(p),marker=k+':'+depth;
+   if(checked.has(marker))return false;
+   checked.add(marker);
+   let u=certified.get(board);
+   if(!u){
+      const t=performance.now();
+      const ok=solveTree(p,[[depth,quota]],true);
+      proofTime+=performance.now()-t;
+      if(!ok)return false;
+      u=certified.get(board);
+   }
+   if(!u?.pv?.length)return false;
+   const v={s:u.loss?'-M500':'+M500',w:u.loss?0:1,vct:true,vctLoss:u.loss,proofVersion:421,d:0,n:0,t:0,pv:u.pv,alts:[]};
+   if(!valid(p,v))return false;
+   proofCache.record(p,v);
+   if(!p.length)lock(v);
+   return true
+ }
+ function scout(p,v){
+   if(decided||v.d<9||!v.pv?.length||Math.abs(val(v.s))<210)return;
+   const parity=Number(v.s.startsWith('-'));
+   if(!p.length&&v.d>=16&&v.d%5===1)verify([],Math.min(26,v.d),Math.min(225000,9000+v.d*2500));
+   const n=Math.min(22,v.pv.length-1);
+   for(const span of [n,10,6,2,0]){
+     const k=span-(span%2!==parity?1:0);
+     if(k<0||k>n||(!k&&!p.length))continue;
+     const at=p.concat(v.pv.slice(0,k));
+     if(verify(at,k>=10?10:8,k>=10?5000:1800))break
+   }
+ }
+ function offer(x){
+    if(isMate(x.s)||!x.pv.length)return;
+    const m=x.pv[0],prev=suggestions.get(m);
+    if(!prev||x.d>=prev.d)suggestions.set(m,{...x,alts:[],liveOnly:true})
+ }
+ function describe(v){
+    const alts=[...suggestions.values()].filter(x=>x.pv[0]!==v.pv[0]&&x.d>=v.d-7)
+      .sort((a,b)=>Number(b.s)-Number(a.s)||b.d-a.d).slice(0,Math.max(0,(request.count||3)-1));
+    return {...v,alts}
+ }
+ function rootEvent(v){
+   if(decided||!v.pv?.length)return;
+   if(!valid([],v)){stable=null;streak=0;return false}
+   if(isMate(v.s)){
+     const same=stable&&stable.pv[0]===v.pv[0]&&stable.s.startsWith('-')===v.s.startsWith('-');
+     if(!same||stable.d>v.d||stable.d+1<v.d)streak=1;
+     else if(stable.d+1===v.d)streak++;
+     stable=v;
+     if(streak>=3){lock(v);return}
+   }else{streak=0;stable=null}
+   scout([],v)
+ }
+ function helper(message){
+   if(decided)return;
+   const receipt=/^MESSAGE SUDAM2 JOINED (\d+)$/.exec(message);
+   if(receipt){
+     const length=Number(receipt[1]);
+     if(length>=1&&length<=48)say('joined',{from:base.length+length,to:base.length});
+     return
+   }
+   const fields=message.trim().split(/\s+/).slice(2).map(Number);
+   if(fields.length<6||!fields.every(Number.isSafeInteger))return;
+   const [id,depth,raw,nodes,k,...cells]=fields;
+   if(id<1||id>=threads||k<0||k>=cells.length||cells.length+root.length>225||
+      Math.abs(raw)>30000||depth<1||depth>200||cells.some(m=>m<0||m>=225))return;
+   const p=cells.slice(0,k),pv=cells.slice(k),mating=Math.abs(raw)>=29500;
+   const length=30000-Math.abs(raw)-k;
+   const s=mating?(raw<0?'-M':'+M')+(length>0&&length<=225?length:500):String(raw);
+   const v={pv,s,w:mating?Number(raw>0):1/(1+Math.exp(-raw/200)),d:depth,n:nodes,t:0,alts:[],liveOnly:true};
+   if(!valid(p,v))return;
+   if(!k){
+     offer(v);
+     if(depth>=12)scout([],v);
+     return
+   }
+   visits++;
+   const idKey=key(p),last=observations.get(idKey);
+   if(last&&last.d>=depth&&last.s===s)return;
+   observations.set(idKey,{s,d:depth});
+   if(mating||Math.abs(raw)>265)verify(p,mating?18:10,mating?38000:5200);
+   scout(p,v);
+   if(decided)return;
+   if(prefix(p).length!==p.length||certified.get(root.concat(p)))return;
+   const now=point();
+   if(!used.has(idKey)||now-ts>=950||mating){
+     used.add(idKey);ts=now;
+     if(mating){
+       say('live',{path:p,value:v})
+     }else{
+       // Save a local estimate so a researcher can revisit the branch.
+       // Helpers are never allowed to turn a reported mate into a root win.
+       say('sample',{path:p,value:{...v,liveOnly:false},label:'V2 보조 탐색'})
+     }
+     emitted++;
+     say('v2stats',{visits,unique:observations.size,path:p,proofTime:Math.round(proofTime),depth});
+   }
+ }
+ return {rootEvent,helper,describe,verify,valid,get decision(){return decided},get stats(){return {visits,unique:observations.size,emitted,proofTime:Math.round(proofTime)}}}
+}
+async function automaticV2(q){
+ await loadProofEngine();checkTurn();
+ for(const x of q.proven||[])rememberProof(x.board,x.loss,x.pv);
+ const resident=certified.get(base);
+ if(resident?.pv?.length){cachedResult([],resident);return finish('V2 · 확인한 연속 공격 재사용')}
+ phase('자동 연구 V2 · 연속 공격 검사',[]);
+ if(solveTree([],[[6,2400],[12,6500]],true))return finish('V2 · 퀸텟 연속 공격 확인');
+ hasDB=false;
+ if(!engine)await startEngine(false);else say('hardware',{threads,hardware});
+ checkTurn();say('handover',{reused:warm});
+ const candidate=[q.drill,q.review,q.resumeHint,q.revisit].find(v=>v?.length&&prefix(v).length===v.length);
+ const guide=candidate||[];
+ const pack=seq=>seq.slice(0,48).map(m=>String.fromCharCode(97+m%15,97+Math.floor(m/15))).join('')||'-';
+ const code=pack(guide);
+ const ranking=q.learned&&base.length>=5?orderStudy(base).slice(0,16).map(x=>x.m):[];
+ const hints=Array.from(new Set([...(q.missing||[]),...ranking])).filter(m=>prefix([m]).length===1).slice(0,12);
+ const ctl=studyController(q);
+ let v;
+ sessionV2=ctl;
+ try{
+   send('INFO USEDATABASE 0');
+   send('INFO SUDAM_HINTS '+(q.count||3)+' '+pack(hints));
+   send('INFO SUDAM_STUDY '+(q.researchControl===1?1:3)+' '+code);
+   for(;;){
+     v=search([],0,1,'V2 · 시작 국면과 하위 분기 분석',200,0);
+     checkTurn();
+     if(ctl.decision){v=ctl.decision;break}
+     if(isMate(v.s)&&ctl.valid([],v))break;
+     // A natural return from the engine can occur at the internal depth
+     // ceiling. Keep the same TT and continue without a wall-clock deadline.
+     await new Promise(ok=>setTimeout(ok,0));checkTurn()
+   }
+ }finally{
+   sessionV2=null;
+   if(engine&&!signal?.[0])send('INFO SUDAM_STUDY 0 -')
+ }
+ const winner={...v,alts:[],liveOnly:false};
+ say('sample',{path:[],value:winner,label:'V2 · 시작 국면 승패 확인'});
+ say('v2stats',{...ctl.stats,complete:true});
+ if(!v.vct){
+    extendMate([],winner);
+    await expand(winner,q.replyCount||5)
+ }
+ return finish('V2 · 승패와 주요 대응 저장')
+}
+
 function line(text){
  const t=text.trim();
+ if(t.startsWith('MESSAGE SUDAM2 ')){
+   if(sessionV2&&info?.serial){checkTurn();sessionV2.helper(t)}
+   return
+ }
  if(t.startsWith('MESSAGE Speed')){
    const rate=/Speed (\d+)([KM]?)/.exec(t);
    if(rate)say('rate',{nps:Number(rate[1])*({K:1000,M:1000000}[rate[2]]||1)});
@@ -55,8 +242,9 @@ function line(text){
        }
      }
    }
+   if(sessionV2&&info&&!info.path.length&&sessionV2.rootEvent(result)===false)return;
    if(info&&(!info.tick||performance.now()-info.tick>170||isMate(result.s))){
-     info.tick=performance.now();if(+pv.SPEED>0&&+pv.TOTALTIME>180)say('rate',{nps:+pv.SPEED});say('live',{value:result,path:info.path})
+     info.tick=performance.now();if(+pv.SPEED>0&&+pv.TOTALTIME>180)say('rate',{nps:+pv.SPEED});say('live',{value:sessionV2?sessionV2.describe(result):result,path:info.path})
    }
  }
 }
@@ -104,7 +292,7 @@ async function threaded(url){
         if(waited==='timed-out'&&Atomics.load(gate,0)===published){
            // No heartbeat and no PV means a dead host. If the host alone
            // is awake, bound the wait as well in case a pthread failed.
-           if(pulse===heartbeat||++stalls>=Math.max(5,Math.ceil((info.budget||0)/180000)+2)&&mode!=='single'&&mode!=='challenge')throw Error('병렬 엔진 응답 지연')
+           if(pulse===heartbeat||++stalls>=Math.max(5,Math.ceil((info.budget||0)/180000)+2)&&mode!=='single'&&mode!=='challenge'&&mode!=='v2')throw Error('병렬 엔진 응답 지연')
         }else stalls=0;
         heartbeat=pulse
       }
@@ -172,11 +360,13 @@ function search(path,budget,choices,label,depth=99,quota=0){
  send('YXNBEST '+choices);
  checkTurn();
  if(err)throw Error(err);
+ if(sessionV2?.decision){info=null;return sessionV2.decision}
  if(!result||!result.pv.length)throw Error('이 국면의 분석 결과가 없습니다.');
  const choicesOut=[result,...result.alts],best=choicesOut.find(x=>x.pv[0]===move);
  if(best&&best!==result&&best.d>=result.d&&val(best.s)>=val(result.s))result={...best,alts:choicesOut.filter(x=>x!==best).map(({alts,...r})=>r)};
  info=null;
  if(agenda)agenda.interrupted=null;
+ if(sessionV2)return result;
  say('sample',{path,value:result,label});proveOnLine(path,result);return result
 }
 // Only the current session's verified Quintet results enter this index.
@@ -218,7 +408,7 @@ function proveOnLine(path,v){
  }
 }
 function evidence(){
- if(mode==='auto')say('evidence',{proofHits:localHits,proofNodes:certified.size,proofImports:imports,proofMs:Math.round(proofMs)})
+ if(mode==='auto'||mode==='v2')say('evidence',{proofHits:localHits,proofNodes:certified.size,proofImports:imports,proofMs:Math.round(proofMs)})
 }
 function packStudyProofs(entries,send){
  // W and L denote the last player in the Rapfi protocol.
@@ -283,7 +473,7 @@ function solveTree(path,budgets,quiet=false){
    }
    if(!valid||!lines.length)continue;
    if(flag===1){preview=lines;continue}
-   if(flag!==2&&flag!==3)continue;
+   if(flag!==2&&(flag!==3||mode==='v2'))continue;
    if(lines.some(v=>v.length%2===0||v[0]!==lines[0][0]))continue;
    if(flag===2){
      VctProof.walk(board,lines,(at,node)=>{
@@ -1128,6 +1318,7 @@ async function startTurn(q){
     const ok=await tactical([],600000);
     return finish(ok?'Quintet VCT 트리 저장':'검증 미완료 · 탐색 범위 내 확정하지 못했습니다.')
   }
+  if(mode==='v2')return await automaticV2(q);
   if(mode==='auto'){
     for(const x of q.proven||[])rememberProof(x.board,x.loss,x.pv);
     const ready=certified.get(base);

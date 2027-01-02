@@ -21,6 +21,17 @@
 // A study engine and its pthreads share a single job-local
 // Int32Array. The main UI never waits. No stack unwinding, command
 // restart, TT clear or database reset is needed to resume the search.
+// Only the last helper reads an optional live study path. The UI
+// sends legal coordinates, never a score or a move restriction.
+EM_JS(int, sudamStudyPath, (unsigned char *dst), {
+    const g=globalThis["sudamStudyGate"];
+    if(!g || g.length < 56) return 0;
+    const n=Atomics.load(g,6);
+    if(n<1||n>48||Atomics.compareExchange(g,6,n,-1)!==n)return 0;
+    for(let i=0;i<n;i++)HEAPU8[dst+i]=Atomics.load(g,8+i);
+    Atomics.store(g,6,0);
+    return n;
+});
 EM_JS(void, sudamStudyGate, (), {
     const g=globalThis["sudamStudyGate"];
     if (!g || Atomics.load(g,0)===0) return;
@@ -56,6 +67,7 @@ EM_JS(void, sudamStudyGate, (), {
 #include "searchstack.h"
 
 #include <algorithm>
+#include <sstream>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -327,6 +339,185 @@ template <Rule Rule, NodeType NT>
 Value vcfdefend(Board &board, SearchStack *ss, Value alpha, Value beta, Depth depth = 0.0f,
                 bool counterCheck = false);
 
+// Sudam automatic study V2, 2027-01-02. These probes are not root
+// candidates or database labels. They use the normal PV search and TT.
+// Every helper has its own board, history, evaluator and stack. Nothing
+// may replace, restrict or restart the unrestricted main search.
+struct StudyPath {
+    int cursor = 0;
+    int lastDepth = 0;
+    Pos lastLeader = Pos::NONE;
+    uint64_t spent = 0;
+    bool usedSeed = false;
+    std::vector<Pos> previewed;
+    std::unique_ptr<StackArray> stack;
+
+    static void send(SearchThread &th, int d, Value v, const std::vector<Pos> &route,
+                     int length, const Pos *pv, int pvLength, uint64_t cost)
+    {
+        if (pvLength <= 0 || std::abs(int(v)) > int(VALUE_MATE))
+            return;
+        std::ostringstream text;
+        text << "SUDAM2 " << th.id << ' ' << d << ' ' << int(v) << ' ' << cost
+             << ' ' << length;
+        for (int i = 0; i < length; ++i)
+            text << ' ' << route[i].y() * 15 + route[i].x();
+        for (int i = 0; i < pvLength && i < MAX_PLY; ++i) {
+            if (!pv[i].isInBoard(15, 15))
+                return;
+            text << ' ' << pv[i].y() * 15 + pv[i].x();
+        }
+        MESSAGEL(text.str());
+    }
+
+    void afterIteration(SearchThread &th, ABSearchData &sd, Value init)
+    {
+        const auto &opts = th.options();
+        const auto count = th.engine.size();
+        if (!opts.sudamStudy || opts.rule != Rule::RENJU || th.board->size() != 15
+            || opts.multiPV != 1 || opts.balanceMode || th.dbClient || th.isMainThread()
+            || th.engine.isTerminating() || opts.blockMoves.size() || sd.rootDepth < 7)
+            return;
+        const auto &rm = th.rootMoves.front();
+        if (rm.pv.empty() || rm.value == VALUE_NONE)
+            return;
+        const int depth = sd.rootDepth;
+        // The different Lazy SMP workers already see different lines.
+        // Expose those for ordering and tactical verification, never as a verdict.
+        if ((th.id < 4 || th.id + 1 == count)
+            && (rm.pv.front() != lastLeader || depth - lastDepth >= 3
+                || std::abs(int(rm.value)) >= int(VALUE_MATE_IN_MAX_PLY))) {
+            send(th, depth, rm.value, rm.pv, 0, rm.pv.data(), int(rm.pv.size()), 0);
+            lastLeader = rm.pv.front();
+            lastDepth = depth;
+        }
+        if (!(opts.sudamStudy & 2) || depth < 10 || count < 2
+            || (th.id + 1 != count && !(count >= 16 && th.id == count / 2)))
+            return;
+        const int chiefDepth = th.engine.main()->searchDataAs<ABSearchData>()->completedDepth;
+        const auto nodes = th.localCount();
+        std::vector<Pos> resumed;
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+        if (th.id + 1 == count) {
+            unsigned char points[48];
+            const int n = sudamStudyPath(points);
+            for (int i = 0; i < n; ++i) {
+                if (points[i] >= 225) { resumed.clear(); break; }
+                resumed.emplace_back(points[i] % 15, points[i] / 15);
+            }
+        }
+#endif
+        const auto &hint = resumed.empty() ? opts.sudamLine : resumed;
+        const bool manual = !resumed.empty() || (th.id + 1 == count && !usedSeed && !hint.empty());
+        if (!manual && (depth + 1 < chiefDepth || spent > nodes / 3
+             || std::abs(int(rm.value)) >= int(VALUE_MATE_IN_MAX_PLY)))
+            return;
+        // The helper checks a few distinct first moves. A neural hint
+        // can choose a board for it to examine but carries no score.
+        std::vector<Pos> alt;
+        if (!manual && th.id + 1 == count && depth <= 22 && (depth < 16 || depth % 3 == 0)
+            && previewed.size() + 1 < opts.sudamCount && depth + 1 >= chiefDepth
+            && spent < nodes / 3 && nodes > 2000) {
+            auto accept = [&](Pos p) {
+                if (p == rm.pv[0] || !th.board->isInBoard(p) || !th.board->isLegal(p)
+                    || std::find(previewed.begin(), previewed.end(), p) != previewed.end())
+                    return false;
+                previewed.push_back(p);
+                alt.push_back(p);
+                return true;
+            };
+            for (Pos p : opts.sudamHints)
+                if (accept(p)) break;
+            if (alt.empty())
+                for (const auto &r : th.rootMoves)
+                    if (!r.pv.empty() && accept(r.pv[0])) break;
+        }
+        const auto &route = manual ? hint : (!alt.empty() ? alt : rm.pv);
+        if (manual) usedSeed = true;
+        // Seek an attacking turn near the far end of a changing PV. When a
+        // mate is found, move back along the line and let each defender
+        // search all its own moves. Never negate a single refuted defence.
+        constexpr int target[] = {8, 12, 6, 14, 10, 4, 16, 8};
+        int length = manual ? std::min<int>(route.size(), 48)
+                            : std::min<int>(target[(cursor++ + (th.id + 1 == count ? 0 : 3)) % 8],
+                                            int(route.size()) - 1);
+        if (!alt.empty()) length = 1;
+        if (!manual && alt.empty()) {
+            if (depth < 14) return;
+            if ((length & 1) != (rm.value < 0)) --length;
+            if (length < 2 || std::abs(int(rm.value)) < 125) return;
+        }
+        if (length < 1) return;
+        Board &b = *th.board;
+        if (!stack) stack = std::make_unique<StackArray>(MAX_PLY, init);
+        SearchStack *root = stack->rootStack();
+        const auto startKey = b.zobristKey();
+        const auto oldSel = th.selDepth;
+        const auto d0 = sd.rootDelta;
+        const auto a0 = sd.rootAlpha;
+        sd.rootDelta = Value(int(VALUE_INFINITE) * 2);
+        sd.rootAlpha = -VALUE_INFINITE;
+        int made = 0;
+        while (made < length) {
+            const Pos x = route[made];
+            if (!b.isInBoard(x) || !b.isLegal(x) || !b.movesLeft()
+                || b.pattern4(x, b.sideToMove()) == A_FIVE
+                || (b.sideToMove() == BLACK && b.checkForbiddenPoint(x)))
+                break;
+            SearchStack &s = root[made];
+            s.currentMove = x;
+            s.skipMove = Pos::NONE;
+            s.moveCount = 1;
+            s.extraExtension = 0;
+            s.numNullMoves = 0;
+            s.moveP4[BLACK] = b.pattern4(x, BLACK);
+            s.moveP4[WHITE] = b.pattern4(x, WHITE);
+            s.staticEval = Evaluation::evaluate(b, Rule::RENJU);
+            b.move<Rule::RENJU>(x);
+            ++made;
+        }
+        int traversed = 0;
+        bool won = false;
+        while (made > 0 && !th.engine.isTerminating() && (manual || traversed == 0 || won || traversed == 1)) {
+            if (made != length - traversed || b.movesLeft() == 0) break;
+            auto *ss = root + made;
+            ss->pv[0] = Pos::NONE;
+            ss->skipMove = Pos::NONE;
+            ss->extraExtension = 0;
+            ss->numNullMoves = 0;
+            ss->dbChildWritten = false;
+            int probe = std::clamp(depth - made + 3, 7, 19);
+            if (manual) probe = !traversed ? 14 : (won ? 12 : 8);
+            if (!alt.empty()) probe = std::clamp(depth - 2, 8, 12);
+            const auto before = th.localCount();
+            const auto v = search<Rule::RENJU, PV>(b, ss, -VALUE_INFINITE, VALUE_INFINITE,
+                                                   Depth(probe), false);
+            if (th.engine.isTerminating() || v == VALUE_NONE) break;
+            int n = 0;
+            while (n < MAX_PLY - made && ss->pv[n] != Pos::NONE) ++n;
+            const auto after = th.localCount();
+            if (n) send(th, probe, v, route, made, ss->pv, n, after - before);
+            won = std::abs(int(v)) >= int(VALUE_MATE_IN_MAX_PLY);
+            b.undo<Rule::RENJU>();
+            --made;
+            ++traversed;
+            if (after - nodes > 500000 && !won && !manual) break;
+        }
+        while (made > 0) {
+            b.undo<Rule::RENJU>();
+            --made;
+        }
+        if (manual && traversed == length && !th.engine.isTerminating())
+            MESSAGEL("SUDAM2 JOINED " << length);
+        assert(b.zobristKey() == startKey);
+        th.selDepth = oldSel;
+        sd.rootAlpha = a0;
+        sd.rootDelta = d0;
+        spent += th.localCount() - nodes;
+    }
+};
+
+
 }  // namespace
 
 void ABSearchData::clearData(SearchThread &th)
@@ -510,8 +701,11 @@ void ABSearcher::search(SearchThread &th)
     int            firstMateDepth = 0, firstSingularDepth = 0;
     SearchThread  *mainThread = (&th == th.engine.main() ? th.engine.main() : nullptr);
 
+    StudyPath study;
     // Init search depth range
     int maxDepth   = std::min(options.maxDepth, std::clamp(SearchCfg.maxSearchDepth, 2, MAX_DEPTH));
+    if (options.sudamStudy)
+        maxDepth = std::clamp(options.maxDepth, 2, MAX_DEPTH);
     int startDepth = std::clamp(options.startDepth, 1, maxDepth);
 
     // Init random move picker and adjust max depth and multiPV
@@ -553,6 +747,7 @@ void ABSearcher::search(SearchThread &th)
                              th.rootMoves[sd.pvIdx].previousValue,
                              Depth(sd.rootDepth));
 
+            th.publishNodes();
             // Send out various information to GUI
             if (mainThread) {
                 // Read the candidate before the printer samples the global total.
@@ -585,8 +780,10 @@ void ABSearcher::search(SearchThread &th)
             lastMoveChangeDepth = sd.rootDepth;
         }
 
-        if (!mainThread)
+        if (!mainThread) {
+            if (options.sudamStudy) study.afterIteration(th, sd, initValue);
             continue;
+        }
 
         // Check if we have won or lost, or having only one legal move.
         bool isMate = std::abs(th.rootMoves[0].value) >= VALUE_MATE_IN_MAX_PLY;
@@ -635,6 +832,7 @@ void ABSearcher::search(SearchThread &th)
         }
     }
 
+    th.publishNodes();
     // Sync modifications in database client to database storage
     if (th.dbClient)
         th.dbClient->sync();
@@ -1404,12 +1602,15 @@ Value search(Board       &board,
     };
 #ifdef POLICY_TRAINING
     const bool     policyTraceEnabled    = thisThread->engine.policyTraceSession() != nullptr;
-    const uint64_t policyTraceNodeStart  = thisThread->numNodes.load(std::memory_order_relaxed);
+    const uint64_t policyTraceNodeStart  = thisThread->localCount();
     const Time     policyTraceEventStart = policyTraceEnabled ? now() : Time(0);
 #endif
 #if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
-    if ((thisThread->numNodes.fetch_add(1, std::memory_order_relaxed) & 511) == 0)
-        sudamStudyGate();
+    const uint64_t priorNodes = thisThread->privateNodes++;
+    if ((priorNodes & 127) == 0) {
+        thisThread->publishNodes();
+        if ((priorNodes & 511) == 0) sudamStudyGate();
+    }
 #else
     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
 #endif
@@ -1867,7 +2068,7 @@ moves_loop:
         ss->currentMove    = move;
         ss->extraExtension = (ss - 1)->extraExtension + std::max(extension - 1.0f, 0.0f);
 #ifdef POLICY_TRAINING
-        const uint64_t policyTraceMoveStart = thisThread->numNodes.load(std::memory_order_relaxed);
+        const uint64_t policyTraceMoveStart = thisThread->localCount();
         currentPolicyTrace.plannedReduction = 0;
 #endif
 
@@ -1971,10 +2172,10 @@ moves_loop:
             (ss + 1)->dbValueDepth = INT16_MIN;  // Clear database value depth of next move
             // Exclude preceding root scouts, but include all work inside this PV call.
             if constexpr (RootNode)
-                pvNodes = thisThread->numNodes.load(std::memory_order_relaxed);
+                pvNodes = thisThread->localCount();
             value = -search<Rule, PV>(board, ss + 1, -beta, -alpha, newDepth, false);
             if constexpr (RootNode)
-                pvNodes = thisThread->numNodes.load(std::memory_order_relaxed) - pvNodes;
+                pvNodes = thisThread->localCount() - pvNodes;
         }
 
         // Step 17. Undo move
@@ -2007,7 +2208,7 @@ moves_loop:
 #ifdef POLICY_TRAINING
             currentPolicyTrace.disposition = Tuning::PolicyTraceDisposition::DatabaseBlocked;
             currentPolicyTrace.nodes =
-                thisThread->numNodes.load(std::memory_order_relaxed) - policyTraceMoveStart;
+                thisThread->localCount() - policyTraceMoveStart;
             storePolicyTrace(policyTraceCandidate, currentPolicyTrace, deferredPolicyTrace);
 #endif
             continue;
@@ -2033,7 +2234,7 @@ moves_loop:
             deferredPolicyTrace,
             value,
             beta,
-            thisThread->numNodes.load(std::memory_order_relaxed) - policyTraceMoveStart);
+            thisThread->localCount() - policyTraceMoveStart);
 #endif
 
         // Update best value, best move and PV.
@@ -2209,12 +2410,15 @@ Value vcfsearch(Board &board, SearchStack *ss, Value alpha, Value beta, Depth de
     SearchThread *thisThread = board.thisThread();
 #ifdef POLICY_TRAINING
     const bool     policyTraceEnabled    = thisThread->engine.policyTraceSession() != nullptr;
-    const uint64_t policyTraceNodeStart  = thisThread->numNodes.load(std::memory_order_relaxed);
+    const uint64_t policyTraceNodeStart  = thisThread->localCount();
     const Time     policyTraceEventStart = policyTraceEnabled ? now() : Time(0);
 #endif
 #if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
-    if ((thisThread->numNodes.fetch_add(1, std::memory_order_relaxed) & 511) == 0)
-        sudamStudyGate();
+    const uint64_t priorNodes = thisThread->privateNodes++;
+    if ((priorNodes & 127) == 0) {
+        thisThread->publishNodes();
+        if ((priorNodes & 511) == 0) sudamStudyGate();
+    }
 #else
     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
 #endif
@@ -2371,7 +2575,7 @@ Value vcfsearch(Board &board, SearchStack *ss, Value alpha, Value beta, Depth de
         currentPolicyTrace.alphaBefore      = alpha;
         currentPolicyTrace.moveCount        = static_cast<uint16_t>(moveCount + 1);
         currentPolicyTrace.valid            = true;
-        const uint64_t policyTraceMoveStart = thisThread->numNodes.load(std::memory_order_relaxed);
+        const uint64_t policyTraceMoveStart = thisThread->localCount();
         recordPolicyTraceSearch(currentPolicyTrace, depth - 1);
 #endif
         assert(board.isLegal(move));
@@ -2402,7 +2606,7 @@ Value vcfsearch(Board &board, SearchStack *ss, Value alpha, Value beta, Depth de
             deferredPolicyTrace,
             value,
             beta,
-            thisThread->numNodes.load(std::memory_order_relaxed) - policyTraceMoveStart);
+            thisThread->localCount() - policyTraceMoveStart);
 #endif
 
         // Step 9. Check for a new best move
@@ -2472,8 +2676,11 @@ Value vcfdefend(Board &board, SearchStack *ss, Value alpha, Value beta, Depth de
     // Step 1. Initialize node
     SearchThread *thisThread = board.thisThread();
 #if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
-    if ((thisThread->numNodes.fetch_add(1, std::memory_order_relaxed) & 511) == 0)
-        sudamStudyGate();
+    const uint64_t priorNodes = thisThread->privateNodes++;
+    if ((priorNodes & 127) == 0) {
+        thisThread->publishNodes();
+        if ((priorNodes & 511) == 0) sudamStudyGate();
+    }
 #else
     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
 #endif

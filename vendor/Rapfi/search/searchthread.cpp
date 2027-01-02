@@ -138,6 +138,9 @@ void SearchThread::clear()
     rootMoves.clear();
     balance2Moves.clear();
     numNodes = 0;
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+    privateNodes = 0; // Sudam Research V2
+#endif
     selDepth = 0;
 
     // Setup dbClient for each thread

@@ -307,6 +307,25 @@ void getOption()
             Search::Engine.clear(true);
         }
     }
+    // Sudam V2. A route contains coordinates only and cannot set evaluations.
+    else if (token == "SUDAM_STUDY" || token == "SUDAM_HINTS") {
+        std::cin >> val >> str;
+        const bool hints = token == "SUDAM_HINTS";
+        if (hints) options.sudamCount = uint16_t(std::clamp<int64_t>(val, 1, 10));
+        else options.sudamStudy = (val >= 1 && val <= 3) ? int(val) : 0;
+        auto &route = hints ? options.sudamHints : options.sudamLine;
+        route.clear();
+        if (str.size() <= 96 && str.size() % 2 == 0) {
+            for (size_t i = 0; i < str.size(); i += 2) {
+                if (str[i] < 'a' || str[i] > 'o' || str[i + 1] < 'a' || str[i + 1] > 'o') {
+                    route.clear(); break;
+                }
+                Pos m(str[i] - 'a', str[i + 1] - 'a');
+                if (!m.isInBoard(15, 15)) { route.clear(); break; }
+                route.push_back(m);
+            }
+        }
+    }
     else if (token == "THREAD_NUM") {
         std::cin >> val;
         val = std::max<int64_t>(val, 1);
