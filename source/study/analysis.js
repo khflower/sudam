@@ -1020,8 +1020,13 @@ function run(mode,via=[]){
          }
          job.peer=null;job.hw=follow===peer?{main:job.hw.peer}:{};
          if(follow!==peer)peer.terminate();
-         job.worker.terminate();job.worker=follow;
-         follow.onerror=worker.onerror;follow.onmessage=worker.onmessage;
+         // Releasing a session removes its listeners. Attach both
+         // handlers to the continuation before releasing the old lease.
+         const previousWorker=job.worker;
+         job.worker=follow;
+         follow.onerror=previousWorker.onerror;
+         follow.onmessage=previousWorker.onmessage;
+         previousWorker.terminate();
          if(point!==null)receive({...q,type:'sample',path:[point]});
          receive({...q,type:'sample',value:v,path:[]});tick()
        };
