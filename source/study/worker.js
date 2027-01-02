@@ -1,8 +1,15 @@
 // Sudam study worker. A user stop terminates this worker, even inside single-thread WASM.
 (()=>{
 'use strict';
+const detached=Symbol('board changed');
+const agendas=new Map();
+let agenda=null;
+let ticket=0,signal=null,tail=Promise.resolve(),warm=false;
+function checkTurn(){
+ if(signal&&Atomics.load(signal,0))throw detached
+}
 let Q,engine,R,limit=32,base=[],mode='idle',pv,group,result,err,move,info,started;
-const coord=x=>[x%15,Math.floor(x/15)].join(','),say=(type,data={})=>postMessage({type,...data});
+const coord=x=>[x%15,Math.floor(x/15)].join(','),say=(type,data={})=>postMessage({type,...data,ticket});
 const isMate=s=>/^[+-]?M\d+$/.test(s), val=s=>isMate(s)?(s[0]==='-'?-1:1)*(30000-Number(s.replace(/\D/g,''))):Number(s);
 function cell(s){
  const [x,y]=s.split(',').map(Number);return Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<15&&y<15?x+15*y:-1
@@ -71,7 +78,7 @@ async function threaded(url){
      const timer=setTimeout(fail,26000);
      host.onerror=e=>{e.preventDefault();fail()};
      host.onmessage=({data})=>{if(data.ready){clearTimeout(timer);resolve()}else fail()};
-     if(mode==='single'&&typeof MessageChannel==='function'){
+     if(!ticket&&mode==='single'&&typeof MessageChannel==='function'){
        const ch=new MessageChannel();
        host.postMessage({buffer,redirect:ch.port1},[ch.port1]);
        postMessage({type:'canRedirect',port:ch.port2},[ch.port2])
@@ -80,7 +87,7 @@ async function threaded(url){
    return {sendCommand(s){
       queue.push(s);
       if(!s.startsWith('YXNBEST '))return;
-      Atomics.store(gate,0,0);info.serial=++serial;host.postMessage({batch:queue.splice(0),serial});
+      Atomics.store(gate,0,0);info.serial=++serial;host.postMessage({batch:queue.splice(0),serial,signal});
       let i=0;
       let heartbeat=Atomics.load(gate,1),stalls=0;
       for(;;){
@@ -111,13 +118,13 @@ function setupCommands(db){
 async function startEngine(db){
  phase('랩피 준비 중');
  const variants=__ENGINES__;
- if(threads>1&&self.crossOriginIsolated&&typeof SharedArrayBuffer==='function'){
+ if((threads>1||ticket)&&self.crossOriginIsolated&&typeof SharedArrayBuffer==='function'){
    try{
      engine=await threaded(preferFast?variants.fast:variants.portable);
      hardware=preferFast?'Relaxed SIMD':'SIMD';
      for(const c of setupCommands(db))send(c);
      say('hardware',{threads,hardware});return
-   }catch{phase('호환 엔진으로 전환 중')}
+   }catch(e){if(ticket)throw e;phase('호환 엔진으로 전환 중')}
  }
  threads=1;
  const weights=file('rapfi.data');
@@ -150,6 +157,8 @@ function prefix(path){
  const a=[];for(const x of path){if(x<0||x>=225||R.place(x)!==0)break;a.push(x)}return a
 }
 function search(path,budget,choices,label,depth=99,quota=0){
+ checkTurn();
+ if(agenda)agenda.interrupted=path.slice();
  const moves=base.concat(path);
  const exact=certified.get(moves);
  if(exact?.pv.length)return cachedResult(path,exact);
@@ -161,11 +170,13 @@ function search(path,budget,choices,label,depth=99,quota=0){
  const board=moves.map((x,j)=>coord(x)+','+(j%2===moves.length%2?1:2)).join('\n');
  send('YXBOARD\n'+(board?board+'\n':'')+'DONE');
  send('YXNBEST '+choices);
+ checkTurn();
  if(err)throw Error(err);
  if(!result||!result.pv.length)throw Error('이 국면의 분석 결과가 없습니다.');
  const choicesOut=[result,...result.alts],best=choicesOut.find(x=>x.pv[0]===move);
  if(best&&best!==result&&best.d>=result.d&&val(best.s)>=val(result.s))result={...best,alts:choicesOut.filter(x=>x!==best).map(({alts,...r})=>r)};
  info=null;
+ if(agenda)agenda.interrupted=null;
  say('sample',{path,value:result,label});proveOnLine(path,result);return result
 }
 // Only the current session's verified Quintet results enter this index.
@@ -250,6 +261,7 @@ async function loadProofEngine(){
  if(!Q)Q=(await WebAssembly.instantiate(await file('__QUINTET__'))).instance.exports
 }
 function solveTree(path,budgets,quiet=false){
+ checkTurn();
  const board=base.concat(path);
  if(board.length<5||board.length>=225||!Q)return false;
  const begin=performance.now();
@@ -575,8 +587,17 @@ async function research(q){
    return a.sort((x,y)=>x-y).join(',')+'|'+b.sort((x,y)=>x-y).join(',')
  };
 
- const saved=new Set(),frontier=[],solved=new Map();
- const firstMoves=new Map();
+ // Each manually examined root owns its unresolved work. Store only
+ // verified local outcomes and coordinates, never imported evaluations.
+ const identity=base.join(',');
+ const old=ticket&&agendas.get(identity);
+ const state=old||{saved:new Set(),frontier:[],solved:new Map(),firstMoves:new Map(),
+   fronts:new Map(),probed:new Set(),work:new Map(),crossed:new Set(),todo:[],
+   attacks:new Map(),examined:new Set(),iteration:0};
+ if(ticket){agenda=state;agendas.set(identity,state)}
+ const previous=state.interrupted;
+ const {saved,frontier,solved,firstMoves}=state;
+ if(old)say('itinerary',{iteration:state.iteration,visited:state.work.size,queued:state.todo.length})
  // Only after the full rule check on the main thread, use the fact
  // that every other legal defence loses to an immediate five.
  const forcing=new Map(q.forced||[]);
@@ -596,7 +617,7 @@ async function research(q){
  }
 
  // Count separate defensive moves, never add their evals into a root score.
- const fronts=new Map();
+ const fronts=state.fronts;
  function front(at){
    const k=atKey(at);
    if(!fronts.has(k))fronts.set(k,{at:at.slice(),known:new Map(),tested:new Set(),leaders:new Set(),visits:new Map(),iterations:0});
@@ -683,7 +704,21 @@ async function research(q){
     await expand(root);return true
  };
  // A previously pinned goal is allowed as an explicit manual starting line.
- if(!q.via?.length&&q.review?.length){
+ if(!q.via?.length&&q.drill?.length){
+    // The user examined a descendant, possibly with no mate at all.
+    // Re-enter that exact board with the same TT and temporary database.
+    // Every parent is searched freely. Only the path is an input here.
+    const seed=prefix(q.drill);
+    if(seed.length===q.drill.length){
+      const n=base.length+seed.length;
+      let step=run(seed,1800,1,n+'수 연구 연결');
+      for(let d=seed.length-1;d>=1&&!winFromChild()&&!outcomes.get([]);d--){
+        const budget=isMate(step.s)?1450:Math.max(230,Math.min(930,Math.ceil(6600/seed.length)));
+        step=run(seed.slice(0,d),budget,1,n+'수에서 '+base.length+'수로 역분석')
+      }
+      say('joined',{from:n,to:base.length})
+    }
+ }else if(!q.via?.length&&q.review?.length){
     // Follow the actual attacking line first; saved values (including imports)
     // only suggest positions, and cannot write untrusted mate labels to the engine.
     const seed=prefix(q.review);
@@ -693,6 +728,9 @@ async function research(q){
         for(let d=seed.length;d>0;d--)run(seed.slice(0,d),d===seed.length?4200:1750,1,'승리 수순 역분석');
       }
     }
+ }else if(!q.via?.length&&(previous?.length||q.resumeHint?.length)){
+    const seed=prefix(previous?.length?previous:q.resumeHint);
+    if(seed.length)run(seed,3900,1,'마지막으로 검토한 분기 이어 읽기')
  }else if(!q.via?.length&&q.revisit?.length){
     const seed=prefix(q.revisit);
     if(seed.length){
@@ -718,7 +756,7 @@ async function research(q){
  if(await tactical([],32000))return finish('Quintet VCT 트리 저장');
  // Compare similarly rated attacking moves from the opponent's side.
  // One refutation rules out a move. Only an opponent loss proves a win here.
- const probed=new Set();
+ const probed=state.probed;
  function rivals(v){
    if(isMate(v.s)||val(v.s)<260)return [];
    return alternatives(v).slice(1).filter(x=>!isMate(x.s)&&val(x.s)>=200&&
@@ -729,7 +767,7 @@ async function research(q){
    probed.add(m);
    // Only reset the transposition table before the first branch of a new
    // automatic study. Never clear a manual line or a later result.
-   if(cold&&!registered.size){hasDB=false;send('INFO USEDATABASE 0');send('YXHASHCLEAR')}
+   if(cold&&!warm&&!q.drill?.length&&!q.resumeHint?.length&&!registered.size){hasDB=false;send('INFO USEDATABASE 0');send('YXHASHCLEAR')}
    try{
      const v=search([m],12500,1,'다른 첫 수 독립 검증',99,Math.round(780000*Math.max(1,threads*.7)));
      inspect([m],v);
@@ -737,7 +775,7 @@ async function research(q){
      return winFromChild()
    }finally{if(cold&&!hasDB){send('INFO USEDATABASE 1');hasDB=true}}
  }
- if(!q.via?.length&&!q.review?.length){
+ if(!old&&!q.via?.length&&!q.review?.length){
    const choices=rivals(root);
    for(const [i,c] of choices.slice(0,2).entries()){
      const win=testFirst(c.pv[0],i===0&&!q.revisit?.length&&!q.missing?.length);
@@ -747,8 +785,7 @@ async function research(q){
  say('ranked');
  // The optional model can propose moves and change search order.
  // Only the engines supply results.
- const work=new Map(),crossed=new Set();
- const todo=[],attacks=new Map();
+ const {work,crossed,todo,attacks}=state;
  function inspectBranch(p,t,n,why,quota=0){
    const k=atKey(p);work.set(k,(work.get(k)||0)+1);
    const v=run(p,t,n,why,quota);
@@ -817,7 +854,7 @@ async function research(q){
  // Look for a refutation that occurs after several DIFFERENT replies.
  // Re-search it against the leading defence even if it is absent from
  // that variation. No score or distance is transferred between siblings.
- const examined=new Set();
+ const examined=state.examined;
  function scout(path){
    if(path.length<2||firstMoves.has(path[0]))return false;
    const before=path.slice(0,-1),k=atKey(before);
@@ -948,7 +985,8 @@ async function research(q){
    if(win&&await check(win))return finish('유일한 방어 뒤 승리 확인 · 주요 대응 저장')
  }
  let lastWide=performance.now(),lastFocus=lastWide;
- for(let i=0;;i++){
+ for(let i=state.iteration;;i++){
+   state.iteration=i;checkTurn();
    // A stalled line should not keep every other candidate out of the queue.
    if(i%3===1&&!isMate(root.s)&&val(root.s)>=300){
      const current=front([root.pv[0]]);
@@ -1060,6 +1098,8 @@ async function focusLoop(){
    // A non-mate or a refuted candidate leaves the root unresolved.
    const next=await new Promise(resolve=>{nextTask=resolve;say('available')});
    nextTask=null;
+   if(!next)throw detached;
+   checkTurn();
    if(next.point!=null){
      base=origin.concat(next.point);mode='challenge'
    }else{
@@ -1068,12 +1108,14 @@ async function focusLoop(){
    pass++
  }
 }
-self.onmessage=async e=>{
+async function startTurn(q){
+ ticket=q.ticket||0;signal=q.signal||null;
+ warm=!!engine;info=null;agenda=null;proofMs=0;localHits=imports=0;
  try{
-  const q=e.data;
-  if(q.mode==='resumeFocus'){nextTask?.(q);return}
+  checkTurn();
   threads=Math.max(1,Math.min(32,q.threads|0));preferFast=!!q.fast;mode=q.mode;base=q.moves;limit=q.hash;started=performance.now();
-  R=(await WebAssembly.instantiate(q.rules)).instance.exports;
+  if(!R)R=(await WebAssembly.instantiate(q.rules)).instance.exports;
+  checkTurn();
   if(mode==='vct'){
     const ok=await tactical([],600000);
     return finish(ok?'Quintet VCT 트리 저장':'검증 미완료 · 탐색 범위 내 확정하지 못했습니다.')
@@ -1087,7 +1129,9 @@ self.onmessage=async e=>{
     if(solveTree([],[[6,2400],[12,6500]],true))return finish('Quintet 강제승 확인 · 수순 저장')
   }
   hasDB=mode!=='single'&&mode!=='challenge';
-  await startEngine(hasDB);
+  if(!engine)await startEngine(hasDB);
+  else say('hardware',{threads,hardware});
+  checkTurn();say('handover',{reused:warm});
   if(q.rolling&&(mode==='single'||mode==='challenge'))return await focusLoop();
   if(mode==='challenge'){
     search([],0,1,'대안의 최선 방어 확인',200,Math.min(1600000000,96000000*threads));
@@ -1103,7 +1147,12 @@ self.onmessage=async e=>{
     await expand(root);
     return finish('집중 탐색에서 승패 확인 · 주요 대응 저장')
   }
-  if(mode==='auto')return q.defence?await finishDefences(q):await research(q);
+  if(mode==='auto'){
+     if(q.defence)return await finishDefences(q);
+     await research(q);
+     agendas.delete(base.join(','));
+     return
+  }
   if(mode==='missing'){
     await loadProofEngine();
     let done=0;
@@ -1119,6 +1168,17 @@ self.onmessage=async e=>{
     await expand(root,[5,10,15].includes(q.replyCount)?q.replyCount:5);return finish('주요 대응 저장 · 모든 방어를 검증한 것은 아닙니다.')
   }
   throw Error('지원하지 않는 분석 모드입니다.')
- }catch(e){say('error',{mt:threads>1,reason:String(e.message||e).slice(0,200)})}
+ }catch(e){
+  if(e!==detached)say('error',{mt:threads>1||!!ticket,reason:String(e.message||e).slice(0,200)})
+ }
+}
+self.onmessage=e=>{
+ const q=e.data;
+ if(q.mode==='resumeFocus'||q.mode==='detach'){
+    if((q.ticket||0)===ticket)nextTask?.(q.mode==='detach'?null:q);
+    return
+ }
+ if(nextTask)nextTask(null);
+ tail=tail.then(()=>startTurn(q))
 };
 })();

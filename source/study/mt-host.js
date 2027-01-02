@@ -1,6 +1,7 @@
 // The Emscripten entry point and all its pthreads share this file.
 // Only the owning worker talks to the study scheduler. Never wait on the UI.
 if(globalThis.name!=='em-pthread'){
+ let signal,stopping=false;
  let moduleHost,gate,storeBytes,serial=0,offset=0,active=false,pending='',failed=false;
  const utf8=new TextEncoder();
  function output(s,final=false){
@@ -34,6 +35,14 @@ if(globalThis.name!=='em-pthread'){
        gate=new Int32Array(q.buffer,0,4);storeBytes=new Uint8Array(q.buffer,16);
        moduleHost=await Rapfi({arguments:[],onReceiveStdout:onText,onReceiveStderr:onText,
         onAbort:fail,locateFile:(n,d)=>n.endsWith('.wasm')?d+'__MTWASM__':n.endsWith('.data')?d+'rapfi.data':d+n});
+       // The scheduler is waiting for the synchronous result. A board
+       // switch stops only its current command. Keep both wasm heaps alive.
+       setInterval(()=>{
+         if(!signal||!active||failed||stopping)return;
+         if(Atomics.load(signal,0)||Atomics.exchange(signal,1,0)){
+           stopping=true;moduleHost.sendCommand('STOP')
+         }
+       },45);
        // A deep iteration can take longer than the output watchdog.
        // Keep this separate from the published byte count.
        setInterval(()=>{if(active)Atomics.add(gate,1,1)},15000);
@@ -47,7 +56,7 @@ if(globalThis.name!=='em-pthread'){
        if(active&&!failed&&serial===q.settle)moduleHost.sendCommand('STOP');
        return
      }
-     serial=q.serial;
+     serial=q.serial;signal=q.signal;stopping=false;
      if(!moduleHost||active||failed)throw Error('엔진 준비 상태를 확인해 주세요.');
      pending='';offset=0;active=true;
      for(const s of q.batch)moduleHost.sendCommand(s)

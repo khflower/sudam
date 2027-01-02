@@ -130,7 +130,22 @@ function clean(obj){
     ok(Number.isInteger(p)&&p>=0&&p<i&&cell(m));let b=1n<<BigInt(m);
     ok(!(mask[p]&b)&&!((sets[p]||0n)&b));mask.push(mask[p]|b);sets[p]=(sets[p]||0n)|b;
    }else{ok(p===-1&&m===-1);mask.push(0n)}
-   return [p,m,note,tag,[0,1,2,3,4,5].includes(src)?src:0,evaluation(ev)]
+   const dest=[p,m,note,tag,[0,1,2,3,4,5].includes(src)?src:0,evaluation(ev)];
+   const history=v[8];
+   if(history&&typeof history==='object'){
+      const line=arr=>Array.isArray(arr)&&arr.length>0&&arr.length<=225&&arr.every(cell)&&new Set(arr).size===arr.length;
+      const hint={};
+      if(history.visited===true)hint.visited=true;
+      if(line(history.below))hint.below=history.below;
+      if(line(history.last))hint.last=history.last;
+      if(Array.isArray(history.more))hint.more=history.more.filter(line);
+      if(history.deep&&typeof history.deep==='object'&&/^-?\d{1,6}$/.test(String(history.deep.s))&&line(history.deep.pv)){
+        const {pv,d,n,s,w,t}=history.deep;
+        hint.deep=evaluation({pv,d,n,s,w,t})
+      }
+      if(Object.keys(hint).length)dest[8]=hint
+   }
+   return dest
  });
  return {rows:safe,now,title:String(obj.title||'새 연구').slice(0,90),folder:String(obj.folder||'').slice(0,64),fav:!!obj.fav}
 }
@@ -141,7 +156,8 @@ function coords(s){
  if(!s||a.join('')!==s||a.length>225||new Set(a).size!==a.length)throw Error('좌표가 잘못됐거나 같은 자리가 두 번 들어갔습니다.');
  return {moves:a.map(p=>p.charCodeAt(0)-65+15*(15-Number(p.slice(1)))),cursor:tail?Math.min(a.length,+tail[1]):a.length}
 }
-function portableRow([p,m,t,l,k,a]){
+function portableRow([p,m,t,l,k,a,_binding,_closed,h]){
+ if(h&&(h.visited||h.deep||h.below||h.last))return [p,m,t,l,k,a,null,null,h];
  return a?[p,m,t,l,k,a]:k||l?[p,m,t,l,k]:t?[p,m,t]:[p,m]
 }
 function portable(b){

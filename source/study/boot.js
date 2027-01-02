@@ -44,7 +44,7 @@ async function bootStudy(){
  document.querySelector('main').inert=false;document.querySelector('header').inert=false;document.body.dataset.ready='yes';
  if(issue)notice(issue);else if(!localOK)notice('이 브라우저에서는 자동 저장이 안 됩니다. 파일로 내려받아 주세요.')
 }
-window.addEventListener('pagehide',()=>stopRun('분석이 중지됐습니다.'));
+window.addEventListener('pagehide',()=>{stopRun('분석이 중지됐습니다.');closeStudies()});
 window.addEventListener('beforeunload',e=>{if(dirty||$('save').textContent==='저장 중'){e.preventDefault();e.returnValue=''}});
 window.addEventListener('hashchange',()=>{if(/^#(game=|g:)/.test(location.hash))location.reload()});
 bootStudy().catch(e=>{console.error(e);text('save','시작 실패');notice('연구판을 열 수 없습니다. 최신 브라우저에서 다시 시도해 주세요.')});

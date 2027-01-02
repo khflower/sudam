@@ -90,7 +90,7 @@ async function safeToSwitch(){
 function setBook(next,make=false){
  const repaired=next.recovery&&!next.v;
  if(repaired)make=true;
- stopRun();proofMemory.clear();book=next;dirty=false;$('recover').hidden=true;$('save').classList.remove('bad');pinned=null;marker=null;phaseText='';
+ stopRun();closeStudies();proofMemory.clear();book=next;dirty=false;$('recover').hidden=true;$('save').classList.remove('bad');pinned=null;marker=null;phaseText='';
  indexTree();loadLocalProofs();if(!make)snapshot();remember('last',book.id);$('title').value=book.title;
  headers();refresh();if(make)persist(null);else text('save','기기에 저장됨');
  $('modal').close();
@@ -172,6 +172,7 @@ $('title').onblur=()=>{$('title').value=book.title};
 $('title').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)e.target.blur()};
 $('fav').onclick=()=>{book.fav=!book.fav;headers();persist()};
 async function erase(id,durable=false){
+ stopRun();closeStudies();
  const gone=new Set([id]),remap=[],rows=[];
  for(let i=0;i<book.rows.length;i++){
    let r=row(i);
