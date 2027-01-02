@@ -1,7 +1,15 @@
 // The keys here are full stone sets for one job, separated by colour.
 // This transient table never changes the engine's TT or its VCT database.
-function branchResults(base,key,rules,announce,cap=4096){
- const known=new Map(),blocked=new Set();
+function branchResults(base,key,rules,announce,cap=4096,memory){
+ // Only keep plain data across a same-board resume. Keys are relative to
+ // the root, so a different root must never see this table or a callback.
+ const id=base.join(',');
+ if(memory&&memory.root!==id){
+   memory.root=id;memory.known=new Map();memory.blocked=new Set()
+ }
+ const known=memory?.known||new Map(),blocked=memory?.blocked||new Set();
+ // A new request at the root is always allowed an independent review.
+ known.delete(key([]));
  const sign=v=>v.s.startsWith('-')?-1:1;
  const usable=v=>!!v?.pv?.length&&!v.liveOnly&&!v.foreign&&!v.partial&&
    /^[+-]?M\d+$/.test(v.s)&&(sign(v)>0||!(v.alts||[]).some(x=>!x.s?.startsWith('-M')));
@@ -13,7 +21,10 @@ function branchResults(base,key,rules,announce,cap=4096){
    if(prev&&sign(prev)!==sign(v)){known.delete(id);blocked.add(id);return}
    if(prev)return prev;
    if(known.size===cap)known.delete(known.keys().next().value);
-   known.set(id,v);return v
+   // Alternatives have already passed the all-loss test. Only the main
+   // continuation is consulted on a later visit; do not retain multi-PV
+   // arrays for every solved interior node after a board switch.
+   known.set(id,p.length>1&&v.alts?.length?{...v,alts:[]}:v);return v
  };
  const back=(m,v,loss=false,unknown=false)=>{
    const d=Number(v.s.split('M')[1]);
@@ -52,5 +63,5 @@ function branchResults(base,key,rules,announce,cap=4096){
       if(current)announce(at,result)
    }
  }
- return {get,record}
+ return {get,record,usable,has:id=>known.has(id)}
 }

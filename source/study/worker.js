@@ -591,13 +591,13 @@ async function research(q){
  // verified local outcomes and coordinates, never imported evaluations.
  const identity=base.join(',');
  const old=ticket&&agendas.get(identity);
- const state=old||{saved:new Set(),frontier:[],solved:new Map(),firstMoves:new Map(),
+ const state=old||{saved:new Set(),frontier:[],results:{},firstMoves:new Map(),
    fronts:new Map(),probed:new Set(),work:new Map(),crossed:new Set(),todo:[],
    attacks:new Map(),examined:new Set(),iteration:0};
  if(ticket){agenda=state;agendas.set(identity,state)}
  const previous=state.interrupted;
- const {saved,frontier,solved,firstMoves}=state;
- if(old)say('itinerary',{iteration:state.iteration,visited:state.work.size,queued:state.todo.length})
+ const {saved,frontier,firstMoves}=state;
+ if(old)say('itinerary',{iteration:state.iteration,visited:state.work.size,queued:state.todo.length,retained:state.results.known?.size||0})
  // Only after the full rule check on the main thread, use the fact
  // that every other legal defence loses to an immediate five.
  const forcing=new Map(q.forced||[]);
@@ -643,14 +643,13 @@ async function research(q){
    say('defences',{path:a.at,checked,wins,examining})
  }
  function inspect(p,v){
-   cover(p,v);
-   throughFour(p,v);
+   const usable=outcomes.usable(v);
+   if(!isMate(v.s)||usable)cover(p,v);
+   if(usable)throughFour(p,v);
    if(!p.length)for(const x of alternatives(v))if(!isMate(x.s))front([x.pv[0]]).score=val(x.s);
    // Normal deep dives also discover wins after the latest group of defences.
    if(report)announce(report.a,report.examining);
-   const key=atKey(p);
-   if(isMate(v.s))solved.set(key,v.s);
-   if(p.length===1&&isMate(v.s))firstMoves.set(p[0],v);
+   if(p.length===1&&usable)firstMoves.set(p[0],v);
    return v
  }
  function winFromChild(){
@@ -662,7 +661,7 @@ async function research(q){
    if(path.length===1&&firstMoves.has(path[0]))return;
    inspect(path,value);
    say('sample',{path,value,label:value.s[0]==='-'?'남은 방어 모두 확인':'다음 국면의 패배로 승리 확인'})
- });
+ },4096,state.results);
  const run=(p,t,k,lab,n=0)=>{
    const old=outcomes.get(p);
    const v=old||search(p,t,k,lab,99,Math.round(n*Math.max(1,threads*.7)));
@@ -671,7 +670,7 @@ async function research(q){
    return v
  };
  function enqueue(p){
-   if(!p.length||frontier.length>=24||solved.has(atKey(p))||firstMoves.has(p[0]))return;
+   if(!p.length||frontier.length>=24||outcomes.has(atKey(p))||firstMoves.has(p[0]))return;
    if(!frontier.some(x=>x.join(',')===p.join(',')))frontier.push(p)
  }
  const rootSearch=(t,k,label)=>{
@@ -803,7 +802,7 @@ async function research(q){
  const hits=p=>work.get(atKey(p))||0;
  const pending=(path,weight)=>{
     const key=atKey(path);
-    if(!path.length||solved.has(key)||firstMoves.has(path[0])||todo.some(z=>z.key===key))return;
+    if(!path.length||outcomes.has(key)||firstMoves.has(path[0])||todo.some(z=>z.key===key))return;
     todo.push({path,weight,key});todo.sort((a,b)=>b.weight-a.weight);if(todo.length>16)todo.pop()
  };
  function consider(at,multi){
@@ -1039,7 +1038,7 @@ async function research(q){
    let chosen;
    while(todo.length&&!chosen){
      const pick=todo.shift();
-     if(!solved.has(pick.key)&&!firstMoves.has(pick.path[0]))chosen=pick.path;
+     if(!outcomes.has(pick.key)&&!firstMoves.has(pick.path[0]))chosen=pick.path;
    }
    if((i%3===1&&chosen?.length!==1)||!chosen){
       if(chosen)pending(chosen,2.1-hits(chosen));
