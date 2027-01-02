@@ -626,9 +626,9 @@ $('help').onclick=()=>modal('수담 · 렌주',`<p><b>타라구찌 룰로 시작
 <p>21단계부터 연속 공격과 상대의 반격을 추가로 탐색합니다. 최고 단계는 한 수에 최대 3초를 사용합니다.</p>
 <p><b>VCT</b>를 누르면 현재 차례에서 강제승을 찾습니다. 초록색 원은 이기는 첫 수입니다. 미확정은 탐색 범위 내에서 강제승을 찾지 못했다는 뜻입니다. 파란 원은 방어 후보, 주황 마름모는 맞사 후보입니다. 수순 옆에서 전술 예제를 선택할 수 있습니다.</p>
 <p>웹에서 랩피를 처음 실행하면 약 22MB를 내려받습니다. 기보는 기기 안에서 처리합니다.</p>
-<hr><p><strong>오픈소스 및 저작권</strong><br>수담 5.3.9 · © 2026 수담 기여자<br>Rapfi 0.45.3 · © Rapfi developers<br>2027-01-01 렌주 웹 빌드 및 신경망 계산 최적화<br>Rapfi Networks 가중치 · CC0 1.0</p>
+<hr><p><strong>오픈소스 및 저작권</strong><br>수담 5.4.0 · © 2026 수담 기여자<br>Rapfi 0.45.3 · © Rapfi developers<br>2027-01-01 렌주 웹 빌드 및 신경망 계산 최적화<br>Rapfi Networks 가중치 · CC0 1.0</p>
 <p>이 프로그램은 GNU GPL v3에 따라 수정하고 재배포할 수 있으며 어떠한 보증도 제공되지 않습니다.</p>
-<p><a href="https://github.com/khflower/sudam/archive/refs/tags/source-5.3.9.zip" target="_blank" rel="noopener">전체 소스 및 빌드 방법 다운로드</a></p>
+<p><a href="https://github.com/khflower/sudam/archive/refs/tags/source-5.4.0.zip" target="_blank" rel="noopener">전체 소스 및 빌드 방법 다운로드</a></p>
 <details><summary>GPL v3 · 저작권 및 라이선스 전문</summary><pre id="terms"></pre></details>`);
 const showHelp=$('help').onclick;
 $('help').onclick=()=>{showHelp();$('terms').textContent=$('licenseBody').textContent;};

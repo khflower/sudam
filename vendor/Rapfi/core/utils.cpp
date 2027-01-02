@@ -16,6 +16,22 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+#include <emscripten.h>
+// Preserve the active-time budget, including when a break spans the
+// engine's next time check. Unsigned arithmetic accommodates clock wrap.
+EM_JS(double, sudamPausedMilliseconds, (), {
+    const g=globalThis["sudamStudyGate"];
+    if (!g) return 0;
+    const state=Atomics.load(g,0);
+    const total=Atomics.load(g,1)>>>0;
+    if (state!==1) return total;
+    const now=(performance.timeOrigin+performance.now())|0;
+    return total+((now-Atomics.load(g,2))>>>0);
+});
+#endif
+
+
 #include "filesystem.h"
 #include "string.h"
 #include "time.h"
@@ -39,7 +55,11 @@ Time now()
     static_assert(sizeof(Time) == sizeof(std::chrono::milliseconds::rep), "Time should be 64 bits");
 
     auto dur = std::chrono::steady_clock::now().time_since_epoch();
-    return std::chrono::duration_cast<std::chrono::milliseconds>(dur).count();
+    auto ticks = std::chrono::duration_cast<std::chrono::milliseconds>(dur).count();
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+    ticks -= static_cast<Time>(sudamPausedMilliseconds());
+#endif
+    return ticks;
 }
 
 // -------------------------------------------------

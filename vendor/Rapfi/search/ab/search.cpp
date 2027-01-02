@@ -16,6 +16,26 @@
  *  along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+#include <emscripten.h>
+// A study engine and its pthreads share a single job-local
+// Int32Array. The main UI never waits. No stack unwinding, command
+// restart, TT clear or database reset is needed to resume the search.
+EM_JS(void, sudamStudyGate, (), {
+    const g=globalThis["sudamStudyGate"];
+    if (!g || Atomics.load(g,0)===0) return;
+    Atomics.add(g,3,1);
+    try {
+        for (;;) {
+            const phase=Atomics.load(g,0);
+            if (phase===0) break;
+            Atomics.wait(g,0,phase);
+        }
+    } finally { Atomics.sub(g,3,1); }
+});
+#endif
+
+
 #include "../../core/hash.h"
 #include "../../core/iohelper.h"
 #include "../../core/platform.h"
@@ -1387,7 +1407,12 @@ Value search(Board       &board,
     const uint64_t policyTraceNodeStart  = thisThread->numNodes.load(std::memory_order_relaxed);
     const Time     policyTraceEventStart = policyTraceEnabled ? now() : Time(0);
 #endif
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+    if ((thisThread->numNodes.fetch_add(1, std::memory_order_relaxed) & 511) == 0)
+        sudamStudyGate();
+#else
     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
+#endif
 
     Color    self = board.sideToMove(), oppo = ~self;
     uint16_t oppo5 = board.p4Count(oppo, A_FIVE);           // opponent five
@@ -2187,7 +2212,12 @@ Value vcfsearch(Board &board, SearchStack *ss, Value alpha, Value beta, Depth de
     const uint64_t policyTraceNodeStart  = thisThread->numNodes.load(std::memory_order_relaxed);
     const Time     policyTraceEventStart = policyTraceEnabled ? now() : Time(0);
 #endif
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+    if ((thisThread->numNodes.fetch_add(1, std::memory_order_relaxed) & 511) == 0)
+        sudamStudyGate();
+#else
     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
+#endif
 
     Color self      = board.sideToMove();
     int   moveCount = 0;
@@ -2441,7 +2471,12 @@ Value vcfdefend(Board &board, SearchStack *ss, Value alpha, Value beta, Depth de
 
     // Step 1. Initialize node
     SearchThread *thisThread = board.thisThread();
+#if defined(__EMSCRIPTEN__) && defined(MULTI_THREADING)
+    if ((thisThread->numNodes.fetch_add(1, std::memory_order_relaxed) & 511) == 0)
+        sudamStudyGate();
+#else
     thisThread->numNodes.fetch_add(1, std::memory_order_relaxed);
+#endif
 
     // Poll at the same node as the attack search this forced reply replaces.
     if (counterCheck) {

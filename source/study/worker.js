@@ -1,10 +1,10 @@
-// Sudam study worker. A user stop terminates this worker, even inside single-thread WASM.
+// Sudam study worker. A shared engine may retain its live focus between turns.
 (()=>{
 'use strict';
 const detached=Symbol('board changed');
 const agendas=new Map();
 let agenda=null;
-let ticket=0,signal=null,tail=Promise.resolve(),warm=false;
+let studyGate=null,ticket=0,signal=null,tail=Promise.resolve(),warm=false;
 function checkTurn(){
  if(signal&&Atomics.load(signal,0))throw detached
 }
@@ -82,7 +82,7 @@ async function threaded(url){
        const ch=new MessageChannel();
        host.postMessage({buffer,redirect:ch.port1},[ch.port1]);
        postMessage({type:'canRedirect',port:ch.port2},[ch.port2])
-     }else host.postMessage({buffer})
+     }else host.postMessage({buffer,studyGate})
    });
    return {sendCommand(s){
       queue.push(s);
@@ -104,7 +104,7 @@ async function threaded(url){
         if(waited==='timed-out'&&Atomics.load(gate,0)===published){
            // No heartbeat and no PV means a dead host. If the host alone
            // is awake, bound the wait as well in case a pthread failed.
-           if(pulse===heartbeat||++stalls>=5)throw Error('병렬 엔진 응답 지연')
+           if(pulse===heartbeat||++stalls>=Math.max(5,Math.ceil((info.budget||0)/180000)+2)&&mode!=='single'&&mode!=='challenge')throw Error('병렬 엔진 응답 지연')
         }else stalls=0;
         heartbeat=pulse
       }
@@ -164,7 +164,7 @@ function search(path,budget,choices,label,depth=99,quota=0){
  if(exact?.pv.length)return cachedResult(path,exact);
  if(!exact&&earlyTactic(path,moves,budget))return cachedResult(path,certified.get(moves),false);
  seedProofs();
- info={path};group=[];result=null;pv=null;move=-1;err='';
+ info={path,budget};group=[];result=null;pv=null;move=-1;err='';
  phase(label,path);
  send('INFO MAX_NODE '+quota);send('INFO MAX_DEPTH '+depth);send('INFO TIMEOUT_TURN '+budget);send('INFO TIME_LEFT 2147483647');
  const board=moves.map((x,j)=>coord(x)+','+(j%2===moves.length%2?1:2)).join('\n');
@@ -711,9 +711,14 @@ async function research(q){
     const seed=prefix(q.drill);
     if(seed.length===q.drill.length){
       const n=base.length+seed.length;
-      let step=run(seed,1800,1,n+'수 연구 연결');
+      // Connect all levels before deciding where to spend the next
+      // full search. The warmed engine keeps the deeper position's TT.
+      const quick=warm&&seed.length>2;
+      let step=run(seed,quick?470:1800,1,n+'수 연구 연결');
       for(let d=seed.length-1;d>=1&&!winFromChild()&&!outcomes.get([]);d--){
-        const budget=isMate(step.s)?1450:Math.max(230,Math.min(930,Math.ceil(6600/seed.length)));
+        const budget=isMate(step.s)?1450:quick?
+          Math.max(85,Math.min(370,Math.ceil(1500/seed.length))):
+          Math.max(230,Math.min(930,Math.ceil(6600/seed.length)));
         step=run(seed.slice(0,d),budget,1,n+'수에서 '+base.length+'수로 역분석')
       }
       say('joined',{from:n,to:base.length})
@@ -1057,7 +1062,10 @@ async function research(q){
    const focus=performance.now()-lastFocus>=102000;
    if(focus)lastFocus=performance.now();
    if(wide&&!focus)lastWide=performance.now();
-   const allowance=focus?Math.min(75000,22000+Math.floor(i/5)*5200):
+   // In single-engine mode lengthen each focused read of a difficult
+   // root. The peer already keeps that search alive in parallel mode.
+   const extension=!q.paired&&i>=55?Math.pow(1.7,Math.floor((i-15)/40)):1;
+   const allowance=focus?Math.min(7200000,extension*Math.min(75000,22000+Math.floor(i/5)*5200)):
      wide?8500:Math.min(36000,3500+Math.floor(i/3)*2400);
    root=rootSearch(allowance,wide&&!focus?5:1,focus?'목표 국면 집중 탐색':wide?'첫 수 대안 비교':'목표 국면 재평가');
    if(wide&&!focus&&!isMate(root.s)){
@@ -1080,15 +1088,17 @@ async function research(q){
 // task. Yield between synchronous searches so cancellation still works.
 // Only a completed primary result or a proved root win may retire this slot.
 let nextTask;
-async function focusLoop(){
+async function focusLoop(q){
  const origin=mode==='challenge'?base.slice(0,-1):base.slice();
- let pass=0;
  for(;;){
    const child=mode==='challenge';
-   const allowance=child?Math.min(1600000000,96000000*threads):
-     Math.min(1300000000,(48000000+Math.min(pass,5)*16000000)*threads);
+   // Keep the unrestricted line alive alongside the main research tree.
+   // An initial forced block is equivalent to searching the entire root.
+   // Only a speculative challenger should get a fixed node budget.
+   const fixed=child&&q.forcedPoint!==base.at(-1);
+   const allowance=fixed?Math.min(1600000000,96000000*threads):0;
    const v=search([],0,1,child?'대안의 최선 방어 확인':'목표 국면 집중 탐색',200,allowance);
-   if(child&&v.s.startsWith('-M'))return finish('대안 확인 완료');
+   if(child&&(v.s.startsWith('-M')||!fixed&&isMate(v.s)))return finish('대안 확인 완료');
    if(!child&&isMate(v.s)){
      if(val(v.s)>0&&await tactical([],200000))return finish('Quintet 검증 완료 · 수순 저장');
      extendMate([],v);
@@ -1105,11 +1115,10 @@ async function focusLoop(){
    }else{
      base=origin.slice();mode='single'
    }
-   pass++
  }
 }
 async function startTurn(q){
- ticket=q.ticket||0;signal=q.signal||null;
+ ticket=q.ticket||0;signal=q.signal||null;studyGate=q.studyGate||null;
  warm=!!engine;info=null;agenda=null;proofMs=0;localHits=imports=0;
  try{
   checkTurn();
@@ -1132,7 +1141,7 @@ async function startTurn(q){
   if(!engine)await startEngine(hasDB);
   else say('hardware',{threads,hardware});
   checkTurn();say('handover',{reused:warm});
-  if(q.rolling&&(mode==='single'||mode==='challenge'))return await focusLoop();
+  if(q.rolling&&(mode==='single'||mode==='challenge'))return await focusLoop(q);
   if(mode==='challenge'){
     search([],0,1,'대안의 최선 방어 확인',200,Math.min(1600000000,96000000*threads));
     return finish('대안 확인 완료')
